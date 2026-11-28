@@ -7,6 +7,7 @@
 #include "cc1101.h"
 
 #include <stdint.h>
+#include <string.h>
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -17,7 +18,6 @@
 static const char *TAG = "cc1101";
 static spi_device_handle_t s_cc1101_device;
 
-#define CC1101_READ_SINGLE 0x80
 #define CC1101_STATUS_MARCSTATE 0x35
 #define CC1101_MARCSTATE_MASK 0x1F
 #define CC1101_MARCSTATE_IDLE 0x01
@@ -25,6 +25,11 @@ static spi_device_handle_t s_cc1101_device;
 
 static esp_err_t cc1101_spi_transmit(spi_transaction_t *transaction)
 {
+    if (!s_cc1101_device || !transaction)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
     gpio_num_t cs_pin = (gpio_num_t)hw.cc1101_cs_gpio;
     gpio_num_t miso_pin = (gpio_num_t)hw.cc1101_miso_gpio;
 
@@ -60,7 +65,7 @@ static esp_err_t cc1101_spi_transmit(spi_transaction_t *transaction)
     return err == ESP_OK ? cs_err : err;
 }
 
-static esp_err_t cc1101_send_strobe(uint8_t strobe)
+esp_err_t cc1101_send_strobe(uint8_t strobe)
 {
     spi_transaction_t transaction = {
         .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA,
@@ -70,8 +75,13 @@ static esp_err_t cc1101_send_strobe(uint8_t strobe)
     return cc1101_spi_transmit(&transaction);
 }
 
-static esp_err_t cc1101_read_register(uint8_t address, uint8_t read_flags, uint8_t *value)
+esp_err_t cc1101_read_register(uint8_t address, uint8_t read_flags, uint8_t *value)
 {
+    if (!value)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
     spi_transaction_t transaction = {
         .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA,
         .length = 16,
@@ -87,12 +97,36 @@ static esp_err_t cc1101_read_register(uint8_t address, uint8_t read_flags, uint8
     return err;
 }
 
-static esp_err_t cc1101_read_status_register(uint8_t address, uint8_t *value)
+esp_err_t cc1101_read_status_register(uint8_t address, uint8_t *value)
 {
     return cc1101_read_register(address, CC1101_READ_BURST, value);
 }
 
-static esp_err_t cc1101_write_register(uint8_t address, uint8_t value)
+esp_err_t cc1101_read_burst(uint8_t address, uint8_t *data, size_t length)
+{
+    if (!data || length == 0 || length > CC1101_MAX_TRANSACTION_BYTES - 1)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t tx_data[CC1101_MAX_TRANSACTION_BYTES] = {0};
+    uint8_t rx_data[CC1101_MAX_TRANSACTION_BYTES] = {0};
+    tx_data[0] = address | CC1101_READ_BURST;
+
+    spi_transaction_t transaction = {
+        .length = (length + 1) * 8,
+        .tx_buffer = tx_data,
+        .rx_buffer = rx_data,
+    };
+    esp_err_t err = cc1101_spi_transmit(&transaction);
+    if (err == ESP_OK)
+    {
+        memcpy(data, &rx_data[1], length);
+    }
+    return err;
+}
+
+esp_err_t cc1101_write_register(uint8_t address, uint8_t value)
 {
     spi_transaction_t transaction = {
         .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA,
@@ -101,6 +135,24 @@ static esp_err_t cc1101_write_register(uint8_t address, uint8_t value)
     transaction.tx_data[0] = address;
     transaction.tx_data[1] = value;
 
+    return cc1101_spi_transmit(&transaction);
+}
+
+esp_err_t cc1101_write_burst(uint8_t address, const uint8_t *data, size_t length)
+{
+    if (!data || length == 0 || length > CC1101_MAX_TRANSACTION_BYTES - 1)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t tx_data[CC1101_MAX_TRANSACTION_BYTES];
+    tx_data[0] = address | CC1101_WRITE_BURST;
+    memcpy(&tx_data[1], data, length);
+
+    spi_transaction_t transaction = {
+        .length = (length + 1) * 8,
+        .tx_buffer = tx_data,
+    };
     return cc1101_spi_transmit(&transaction);
 }
 
@@ -183,8 +235,7 @@ esp_err_t cc1101_init(void)
     }
 
     if (hw.cc1101_miso_gpio < 0 || hw.cc1101_mosi_gpio < 0 ||
-        hw.cc1101_sclk_gpio < 0 || hw.cc1101_cs_gpio < 0 ||
-        hw.cc1101_int_gpio < 0)
+        hw.cc1101_sclk_gpio < 0 || hw.cc1101_cs_gpio < 0)
     {
         ESP_LOGE(TAG, "CC1101 is enabled but one or more GPIOs are not configured");
         return ESP_ERR_INVALID_ARG;
@@ -196,7 +247,7 @@ esp_err_t cc1101_init(void)
         .sclk_io_num = hw.cc1101_sclk_gpio,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = 2,
+        .max_transfer_sz = CC1101_MAX_TRANSACTION_BYTES,
     };
 
     esp_err_t err = spi_bus_initialize(CC1101_SPI_HOST, &bus_config, SPI_DMA_DISABLED);
@@ -236,21 +287,6 @@ esp_err_t cc1101_init(void)
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "Failed to add CC1101 SPI device: %s", esp_err_to_name(err));
-        cc1101_release_interface();
-        return err;
-    }
-
-    gpio_config_t gdo_config = {
-        .pin_bit_mask = 1ULL << hw.cc1101_int_gpio,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    err = gpio_config(&gdo_config);
-    if (err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "Failed to configure CC1101 GDO input: %s", esp_err_to_name(err));
         cc1101_release_interface();
         return err;
     }

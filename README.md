@@ -78,19 +78,36 @@ The controller has the following hardware options:
 ### Revision 5 CC1101 bring-up
 
 Revision 5 includes a CC1101 radio. The `task_cc1101` FreeRTOS task initializes its SPI
-interface on SPI3 (MISO GPIO16, MOSI GPIO14, SCLK GPIO15, CS GPIO21) and configures
-GDO0 (GPIO5) as an input. It then resets the radio and reads the PARTNUM and VERSION
-status registers, verifies that MARCSTATE reports IDLE, and tests IOCFG2 with a
-temporary write/readback that is restored afterward. A successful test is reported
-in the serial log as `CC1101 detected (PARTNUM=0x00, VERSION=0x..., MARCSTATE=IDLE)`.
+interface on SPI3 (MISO GPIO15, MOSI GPIO16, SCLK GPIO14, CS GPIO5). The GDO2/INT pin
+is used for receive notifications (GPIO21 in the revision-5 profile). The radio resets
+and reads the PARTNUM and VERSION status registers, verifies that MARCSTATE reports
+IDLE, and tests IOCFG2 with a temporary write/readback that is restored afterward.
+A successful test is reported in the serial log as
+`CC1101 detected (PARTNUM=0x00, VERSION=0x..., MARCSTATE=IDLE)`.
 If the module is not detected, a warning is logged and the rest of the controller
 continues to start.
+
+After detection, the task remains active and sends and receives GPL-3.0 Itho RFTCVE
+virtual-remote frames. Only checksum-valid bind and recognized LOW/MEDIUM/HIGH messages
+are logged at INFO; unknown, malformed, and bad-checksum frames are available at DEBUG.
+Repeated messages with the same IDs, opcode, and payload are suppressed for 500 ms.
+Oversized RF captures are discarded and the receiver is re-armed without restarting
+the CC1101 task. The RF Control page at `/rfcontrol` provides join/leave and speed
+commands, Debug/Info log-level buttons for the CC1101-related tags, and a WebSocket
+live log filtered to those tags. Join status becomes confirmed only after a matching
+Itho bind-accept message is received; a timeout is reported as unconfirmed, not as proof
+that pairing failed. The Leave command has no confirmation response, so its status is
+reported as unconfirmed after transmission. Log-level changes apply until reboot;
+starting the live stream redirects logs but does not change the selected verbosity.
+Button 2 queues a join command; LOW/MEDIUM/HIGH RF command requests are available to
+callers but are not yet connected to the state machine or MQTT fan controls. The radio
+sends each command three times using the reference timing and streams frames larger
+than the CC1101 FIFO.
 
 The checked-in hardware selection currently defaults to revision 5 in
 `main/hardware_caps.c`. Change `hw_version` there before building and flashing for
 another board revision.
-Revisions 2 and 4 do not initialize the CC1101. This initial bring-up does not yet
-implement Itho communication or remote pairing.
+Revisions 2 and 4 do not initialize the CC1101.
 
 ### Hardware overview
 

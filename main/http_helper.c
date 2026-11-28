@@ -12,9 +12,7 @@
 #include "http_helper.h"
 #include "task_uart_sender.h"
 
-// Used to concatenate two log lines of the log output
-static bool ws_prefix_pending = false;
-EXT_RAM_BSS_ATTR static char ws_prefix_buf[256]; // holds prefix until message arrives
+static bool s_websocket_log_forward_active;
 
 /**
  * @brief Strip ANSI escape sequences from a string.
@@ -68,30 +66,22 @@ int websocket_log_output(const char *fmt, va_list args)
     uart_log_vprintf(fmt, uart_args);
     va_end(uart_args);
 
-    EXT_RAM_BSS_ATTR static char log_print_buffer[512];
+    char log_print_buffer[512];
     int ret = vsnprintf(log_print_buffer, sizeof(log_print_buffer), fmt, args);
 
     if (ret > 0)
     {
-        // Strip ANSI codes for WebSocket
-        EXT_RAM_BSS_ATTR static char clean_buf[512];
-        remove_ansi_escape_codes(log_print_buffer, clean_buf, ret);
+        size_t log_length = (size_t)ret < sizeof(log_print_buffer)
+                                ? (size_t)ret
+                                : sizeof(log_print_buffer) - 1;
+        char clean_buf[512];
+        size_t clean_length = remove_ansi_escape_codes(log_print_buffer, clean_buf, log_length);
 
-        // Detect prefix vs message
-        if (!ws_prefix_pending && strstr(clean_buf, ":"))
+        if (clean_length > 0 &&
+            !__atomic_test_and_set(&s_websocket_log_forward_active, __ATOMIC_ACQUIRE))
         {
-            // Likely the prefix line (ends with ":")
-            strncpy(ws_prefix_buf, clean_buf, sizeof(ws_prefix_buf));
-            ws_prefix_pending = true;
-        }
-        else if (ws_prefix_pending)
-        {
-            // Concatenate prefix + message
-            char final_buf[768];
-            int final_len = snprintf(final_buf, sizeof(final_buf), "%s %s", ws_prefix_buf, clean_buf);
-
-            ws_async_send(final_buf, final_len);
-            ws_prefix_pending = false; // reset
+            ws_async_send(clean_buf, clean_length);
+            __atomic_clear(&s_websocket_log_forward_active, __ATOMIC_RELEASE);
         }
     }
     return ret;

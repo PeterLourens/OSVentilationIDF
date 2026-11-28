@@ -13,6 +13,11 @@
  */
 
 #include "http_functions.h"
+#include "itho_remote.h"
+#include "task_cc1101.h"
+#include "task_uart_sender.h"
+
+#include <stdarg.h>
 
 static const char *TAG = "http_functions";
 
@@ -48,6 +53,9 @@ extern const char valvecontrol_html_end[] asm("_binary_valvecontrol_html_end");
 
 extern const char webserial_html_start[] asm("_binary_webserial_html_start");
 extern const char webserial_html_end[] asm("_binary_webserial_html_end");
+
+extern const char rf_control_html_start[] asm("_binary_rf_control_html_start");
+extern const char rf_control_html_end[] asm("_binary_rf_control_html_end");
 
 extern const char stats_html_start[] asm("_binary_stats_html_start");
 extern const char stats_html_end[] asm("_binary_stats_html_end");
@@ -176,6 +184,110 @@ static esp_err_t webserial_get_handler(httpd_req_t *req)
     return httpd_resp_send(req, webserial_html_start, len);
 }
 
+static esp_err_t rf_control_get_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    size_t len = rf_control_html_end - rf_control_html_start;
+    net_mgr_notify_eth_activity();
+    return httpd_resp_send(req, rf_control_html_start, len);
+}
+
+static esp_err_t send_rf_result(httpd_req_t *req, const char *action,
+                                bool accepted, const char *message)
+{
+    char response[160];
+    int response_length = snprintf(response, sizeof(response), "{\"type\":\"rf_command\",\"action\":\"%s\","
+                                                               "\"accepted\":%s,\"message\":\"%s\"}",
+                                   action, accepted ? "true" : "false", message);
+    if (response_length < 0 || (size_t)response_length >= sizeof(response))
+    {
+        LOGE(TAG, "Failed to format RF command response");
+        return ESP_FAIL;
+    }
+
+    httpd_ws_frame_t frame = {
+        .type = HTTPD_WS_TYPE_TEXT,
+        .payload = (uint8_t *)response,
+        .len = (size_t)response_length,
+    };
+    esp_err_t err = httpd_ws_send_frame(req, &frame);
+    if (err != ESP_OK)
+    {
+        LOGW(TAG, "Failed to send RF command response: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+static esp_err_t send_rf_command_result(httpd_req_t *req, const char *action, esp_err_t result)
+{
+    return send_rf_result(req, action, result == ESP_OK, result == ESP_OK ? "queued" : esp_err_to_name(result));
+}
+
+static esp_err_t send_rf_join_status(httpd_req_t *req)
+{
+    const char *status;
+    switch (itho_remote_get_join_status())
+    {
+    case ITHO_REMOTE_JOIN_STATUS_PENDING:
+        status = "pending";
+        break;
+    case ITHO_REMOTE_JOIN_STATUS_JOINED:
+        status = "joined";
+        break;
+    case ITHO_REMOTE_JOIN_STATUS_UNCONFIRMED:
+        status = "unconfirmed";
+        break;
+    case ITHO_REMOTE_JOIN_STATUS_LEAVE_UNCONFIRMED:
+        status = "leave_unconfirmed";
+        break;
+    case ITHO_REMOTE_JOIN_STATUS_UNKNOWN:
+    default:
+        status = "unknown";
+        break;
+    }
+
+    char response[96];
+    int response_length = snprintf(response, sizeof(response),
+                                   "{\"type\":\"rf_join_status\",\"status\":\"%s\"}",
+                                   status);
+    if (response_length < 0 || (size_t)response_length >= sizeof(response))
+    {
+        LOGE(TAG, "Failed to format RF join status response");
+        return ESP_FAIL;
+    }
+
+    httpd_ws_frame_t frame = {
+        .type = HTTPD_WS_TYPE_TEXT,
+        .payload = (uint8_t *)response,
+        .len = (size_t)response_length,
+    };
+    esp_err_t err = httpd_ws_send_frame(req, &frame);
+    if (err != ESP_OK)
+    {
+        LOGW(TAG, "Failed to send RF join status: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+static void set_rf_log_level(esp_log_level_t level)
+{
+    static const char *const tags[] = {"cc1101", "itho_remote", "task_cc1101"};
+    for (size_t i = 0; i < sizeof(tags) / sizeof(tags[0]); i++)
+    {
+        esp_log_level_set(tags[i], level);
+    }
+}
+
+static void start_rf_debug_stream(void)
+{
+    esp_log_set_vprintf(websocket_log_output);
+}
+
+static void stop_rf_debug_stream(void)
+{
+    esp_log_set_vprintf(uart_log_vprintf);
+}
+
 /**
  * @brief HTTP GET handler for the embedded stats.html page.
  */
@@ -248,6 +360,58 @@ static esp_err_t websocket_handler(httpd_req_t *req)
         {
             LOGD(TAG, "Stopped redirecting console to websocket");
             esp_log_set_vprintf(uart_log_vprintf);
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_debug_start") == 0)
+        {
+            start_rf_debug_stream();
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_debug_stop") == 0)
+        {
+            stop_rf_debug_stream();
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_log_level_debug") == 0)
+        {
+            set_rf_log_level(ESP_LOG_DEBUG);
+            send_rf_result(req, "log level", true, "DEBUG");
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_log_level_info") == 0)
+        {
+            set_rf_log_level(ESP_LOG_INFO);
+            send_rf_result(req, "log level", true, "INFO");
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_join_status") == 0)
+        {
+            send_rf_join_status(req);
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_join") == 0)
+        {
+            send_rf_command_result(req, "join", cc1101_task_request_join());
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_leave") == 0)
+        {
+            send_rf_command_result(req, "leave", cc1101_task_request_leave());
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_speed_low") == 0)
+        {
+            send_rf_command_result(req, "low", cc1101_task_request_speed(1));
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_speed_medium") == 0)
+        {
+            send_rf_command_result(req, "medium", cc1101_task_request_speed(2));
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_speed_high") == 0)
+        {
+            send_rf_command_result(req, "high", cc1101_task_request_speed(3));
         }
 
         if (strcmp((char *)ws_pkt.payload, "stats") == 0)
@@ -1432,13 +1596,18 @@ static esp_err_t handle_import_all_configs_tar(httpd_req_t *req)
  * @param buf Pointer to the data buffer.
  * @param len Length of the buffer in bytes.
  */
+static void ws_async_send_uart_warning(const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    uart_log_vprintf(fmt, args);
+    va_end(args);
+}
+
 void ws_async_send(const char *buf, size_t len)
 {
-
-    LOGD(TAG, "ws_async_send: called with %zu bytes", len);
     if (http_server == NULL)
     {
-        LOGW(TAG, "ws_async_send: http_server is NULL, not sending");
         return;
     }
 
@@ -1456,28 +1625,23 @@ void ws_async_send(const char *buf, size_t len)
     int client_fds[max_clients];
 
     esp_err_t ret = httpd_get_client_list(http_server, &fds, client_fds);
-    LOGD(TAG, "ws_async_send: httpd_get_client_list found %zu clients, ret=%d", fds, ret);
     if (ret != ESP_OK)
     {
-        LOGW(TAG, "ws_async_send: httpd_get_client_list failed");
+        ws_async_send_uart_warning("W http_functions: Failed to get WebSocket client list\n");
         return;
     }
 
-    int sent = 0;
     for (int i = 0; i < fds; i++)
     {
         int client_info = httpd_ws_get_fd_info(http_server, client_fds[i]);
-        LOGD(TAG, "ws_async_send: client_fd[%d]=%d info=%d", i, client_fds[i], client_info);
         if (client_info == HTTPD_WS_CLIENT_WEBSOCKET)
         {
             esp_err_t sret = httpd_ws_send_frame_async(http_server, client_fds[i], &ws_pkt);
-            LOGD(TAG, "ws_async_send: sent to client_fd[%d]=%d, sret=%d", i, client_fds[i], sret);
-            sent++;
+            if (sret != ESP_OK)
+            {
+                ws_async_send_uart_warning("W http_functions: Failed to queue a WebSocket log frame\n");
+            }
         }
-    }
-    if (sent == 0)
-    {
-        LOGW(TAG, "ws_async_send: No WebSocket clients to send to");
     }
 }
 
@@ -1619,6 +1783,13 @@ void register_http_handlers(httpd_handle_t server)
         .handler = webserial_get_handler,
         .user_ctx = NULL};
     httpd_register_uri_handler(http_server, &webserial_uri);
+
+    httpd_uri_t rf_control_uri = {
+        .uri = "/rfcontrol",
+        .method = HTTP_GET,
+        .handler = rf_control_get_handler,
+        .user_ctx = NULL};
+    httpd_register_uri_handler(http_server, &rf_control_uri);
 
     httpd_uri_t stats_uri = {
         .uri = "/stats",

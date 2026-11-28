@@ -5,74 +5,120 @@
 
 #include "pushbutton.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
+#include "hardware_caps.h"
+
 static const char *TAG = "pushbutton";
 
-/* Determine which GPIO to use:
-   Prefer hardware definition hw.switch1_pin if valid (>=0), otherwise fallback to GPIO6. */
-static gpio_num_t get_pushbutton_gpio(void)
+#define PUSHBUTTON_COUNT 2
+
+static gpio_num_t s_button_pins[PUSHBUTTON_COUNT] = {-1, -1};
+static bool s_isr_added[PUSHBUTTON_COUNT];
+static volatile bool s_pushbutton_state[PUSHBUTTON_COUNT];
+
+static gpio_num_t get_pushbutton_gpio(size_t index)
 {
-    if (hw.switch1_pin >= 0)
-        return (gpio_num_t)hw.switch1_pin;
-    return GPIO_NUM_6;
+    const int configured_pin = index == 0 ? hw.switch1_pin : hw.switch2_pin;
+    if (configured_pin >= 0 && GPIO_IS_VALID_GPIO((gpio_num_t)configured_pin))
+    {
+        return (gpio_num_t)configured_pin;
+    }
+
+    return index == 0 ? GPIO_NUM_6 : (gpio_num_t)-1;
 }
 
-/* Queue used by ISR to notify the pushbutton task of edges */
 static QueueHandle_t s_pushbutton_evt_queue = NULL;
 
-/* Last debounced state (true = pressed) */
-static volatile bool s_pushbutton_state = false;
-
-/* ISR: enqueue a simple event (timestamp not needed) */
 static void IRAM_ATTR pushbutton_isr_handler(void *arg)
 {
-    uint32_t one = 1;
+    const gpio_num_t pin = *(const gpio_num_t *)arg;
+    const pushbutton_event_t event = {.pin = pin};
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
     if (s_pushbutton_evt_queue)
-        xQueueSendFromISR(s_pushbutton_evt_queue, &one, &xHigherPriorityTaskWoken);
+    {
+        xQueueSendFromISR(s_pushbutton_evt_queue, &event, &xHigherPriorityTaskWoken);
+    }
     if (xHigherPriorityTaskWoken)
         portYIELD_FROM_ISR();
 }
 
 void pushbutton_init(void)
 {
-    gpio_num_t pin = get_pushbutton_gpio();
-
-    gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << pin),
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_NEGEDGE};
-    gpio_config(&io_conf);
-
     if (s_pushbutton_evt_queue == NULL)
     {
-        s_pushbutton_evt_queue = xQueueCreate(8, sizeof(uint32_t));
+        s_pushbutton_evt_queue = xQueueCreate(8, sizeof(pushbutton_event_t));
         if (s_pushbutton_evt_queue == NULL)
+        {
             ESP_LOGW(TAG, "Failed to create pushbutton queue");
+        }
     }
 
-    // Do not re-install ISR service if app_main already did it.
-    // If you keep this call, tolerate ESP_ERR_INVALID_STATE.
     esp_err_t r = gpio_install_isr_service(0);
     if (r != ESP_OK && r != ESP_ERR_INVALID_STATE)
     {
         ESP_LOGW(TAG, "gpio_install_isr_service failed: %s", esp_err_to_name(r));
     }
 
-    gpio_isr_handler_add(pin, pushbutton_isr_handler, NULL);
+    for (size_t i = 0; i < PUSHBUTTON_COUNT; i++)
+    {
+        gpio_num_t pin = get_pushbutton_gpio(i);
+        s_button_pins[i] = pin;
+        if (!GPIO_IS_VALID_GPIO(pin))
+        {
+            continue;
+        }
 
-    s_pushbutton_state = (gpio_get_level(pin) == 0);
-    ESP_LOGI(TAG, "pushbutton_init: gpio=%d initial=%d", pin, s_pushbutton_state);
+        if (i > 0 && pin == s_button_pins[0])
+        {
+            ESP_LOGW(TAG, "Ignoring duplicate pushbutton GPIO %d", pin);
+            continue;
+        }
+
+        gpio_config_t io_conf = {
+            .pin_bit_mask = 1ULL << pin,
+            .mode = GPIO_MODE_INPUT,
+            .pull_up_en = GPIO_PULLUP_ENABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_ANYEDGE};
+        r = gpio_config(&io_conf);
+        if (r != ESP_OK)
+        {
+            ESP_LOGE(TAG, "Failed to configure pushbutton GPIO %d: %s",
+                     pin, esp_err_to_name(r));
+            continue;
+        }
+
+        s_pushbutton_state[i] = gpio_get_level(pin) == 0;
+        if (!s_isr_added[i])
+        {
+            r = gpio_isr_handler_add(pin, pushbutton_isr_handler, &s_button_pins[i]);
+            if (r != ESP_OK)
+            {
+                ESP_LOGE(TAG, "Failed to attach pushbutton ISR to GPIO %d: %s",
+                         pin, esp_err_to_name(r));
+                continue;
+            }
+            s_isr_added[i] = true;
+        }
+
+        ESP_LOGI(TAG, "Pushbutton %u initialized on GPIO %d (pressed=%d)",
+                 (unsigned int)(i + 1), pin, s_pushbutton_state[i]);
+    }
 }
 
 void pushbutton_deinit(void)
 {
-    gpio_num_t pin = get_pushbutton_gpio();
-    gpio_isr_handler_remove(pin);
+    for (size_t i = 0; i < PUSHBUTTON_COUNT; i++)
+    {
+        if (s_isr_added[i])
+        {
+            gpio_isr_handler_remove(s_button_pins[i]);
+            s_isr_added[i] = false;
+        }
+    }
 
-    // Do not uninstall the global ISR service here if app_main installed it.
-    // Only delete the queue if it exists and no other users rely on it.
     if (s_pushbutton_evt_queue)
     {
         vQueueDelete(s_pushbutton_evt_queue);
@@ -84,10 +130,21 @@ void pushbutton_deinit(void)
 
 bool pushbutton_get_state(void)
 {
-    return s_pushbutton_state;
+    return s_pushbutton_state[0];
 }
 
-/* Internal accessor for the task to receive the queue handle */
+void pushbutton_update_state(gpio_num_t pin, bool pressed)
+{
+    for (size_t i = 0; i < PUSHBUTTON_COUNT; i++)
+    {
+        if (s_button_pins[i] == pin)
+        {
+            s_pushbutton_state[i] = pressed;
+            return;
+        }
+    }
+}
+
 QueueHandle_t pushbutton_get_queue(void)
 {
     return s_pushbutton_evt_queue;

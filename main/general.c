@@ -554,6 +554,8 @@ void set_log_levels(void)
     esp_log_level_set("wifi_init_default", ESP_LOG_ERROR);
 
     // Custom TAG sttings
+    // Set any of these RF tags to ESP_LOG_DEBUG to inspect that module.
+    esp_log_level_set("cc1101", ESP_LOG_INFO);
     esp_log_level_set("config", ESP_LOG_INFO);
     esp_log_level_set("DS3231", ESP_LOG_INFO);
     esp_log_level_set("fan_control", ESP_LOG_INFO);
@@ -561,6 +563,7 @@ void set_log_levels(void)
     esp_log_level_set("HTTP_JSON_ws", ESP_LOG_INFO);
     esp_log_level_set("http_functions", ESP_LOG_INFO);
     esp_log_level_set("http_send_ws_data", ESP_LOG_INFO);
+    esp_log_level_set("itho_remote", ESP_LOG_INFO);
     esp_log_level_set("i2c_DS3231", ESP_LOG_INFO);
     esp_log_level_set("i2c_functions", ESP_LOG_INFO);
     esp_log_level_set("i2c_LCD", ESP_LOG_INFO);
@@ -581,6 +584,7 @@ void set_log_levels(void)
     esp_log_level_set("task_mqtt", ESP_LOG_INFO);
     esp_log_level_set("task_rgb_leds", ESP_LOG_INFO);
     esp_log_level_set("task_sm", ESP_LOG_INFO);
+    esp_log_level_set("task_cc1101", ESP_LOG_INFO);
     esp_log_level_set("task_wifi", ESP_LOG_INFO);
     esp_log_level_set("valve_control", ESP_LOG_INFO);
     esp_log_level_set("wifi_functions", ESP_LOG_INFO);
