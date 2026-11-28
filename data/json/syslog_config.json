@@ -1,9 +1,9 @@
 {
-    "enable_syslog": "Off",
+    "enable_syslog": "On",
     "enable_uart": "Off",
-    "syslog_ip": "",
-    "syslog_port": "",
-    "syslog_hostname": "",
-    "syslog_appname": "",
-    "syslog_device_id": ""
+    "syslog_ip": "192.168.0.5",
+    "syslog_port": "515",
+    "syslog_hostname": "osventilationCC1101",
+    "syslog_appname": "CC1101",
+    "syslog_device_id": "CC1101"
 }

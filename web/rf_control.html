@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Control and debug the Itho CC1101 RF interface">
+    <title>RF Control &amp; Diagnostics</title>
+    <link rel="icon" href="/favicon.ico" type="image/x-icon">
+    <link rel="stylesheet" href="pure_min.css">
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div id="layout">
+        <a href="#menu" id="menuLink" class="menu-link" aria-label="Toggle navigation">
+            <span></span>
+        </a>
+
+        <div id="menu">
+            <div class="pure-menu">
+                <div class="pure-menu-heading">OSVentilation</div>
+                <ul class="pure-menu-list">
+                    <li class="pure-menu-item"><a href="/" class="pure-menu-link">Status</a></li>
+                    <li class="pure-menu-item"><a href="/configuration" class="pure-menu-link">Configuration</a></li>
+                    <li class="pure-menu-item"><a href="/valvecontrol" class="pure-menu-link">Valve Control</a></li>
+                    <li class="pure-menu-item"><a href="/sensorconfig" class="pure-menu-link">Sensors</a></li>
+                    <li class="pure-menu-item"><a href="/statemachine" class="pure-menu-link">Statemachine</a></li>
+                    <li class="pure-menu-item"><a href="/rfcontrol" class="pure-menu-link">RF Control</a></li>
+                    <li class="pure-menu-item"><a href="/webserial" class="pure-menu-link">Webserial</a></li>
+                    <li class="pure-menu-item"><a href="/stats" class="pure-menu-link">System stats</a></li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="main">
+            <div class="header">
+                <h1>RF Control &amp; Diagnostics</h1>
+                <p>Send Itho virtual-remote commands and inspect CC1101 logs.</p>
+            </div>
+
+            <div class="content">
+                <p id="rf_status" role="status" aria-live="polite">Connecting to WebSocket...</p>
+
+                <h2 class="content-subhead">Virtual remote</h2>
+                <div class="rf-controls">
+                    <button id="rf_join" class="pure-button pure-button-primary">Join</button>
+                    <button id="rf_leave" class="pure-button">Leave</button>
+                </div>
+                <p>Join or remove this virtual remote from the fan.</p>
+                <p id="rf_join_status" role="status" aria-live="polite">Join status: Unknown.</p>
+
+                <h2 class="content-subhead">Fan speed</h2>
+                <div class="rf-controls">
+                    <button id="rf_speed_low" class="pure-button">Low</button>
+                    <button id="rf_speed_medium" class="pure-button">Medium</button>
+                    <button id="rf_speed_high" class="pure-button">High</button>
+                </div>
+
+                <h2 class="content-subhead">RF log verbosity</h2>
+                <p>Set the log level for cc1101, itho_remote, and task_cc1101.</p>
+                <div class="rf-controls">
+                    <button id="rf_log_level_debug" class="pure-button">Debug</button>
+                    <button id="rf_log_level_info" class="pure-button">Info</button>
+                </div>
+
+                <h2 class="content-subhead">CC1101 messages</h2>
+                <p>Start the live stream to display CC1101 and Itho radio log messages.</p>
+                <div class="rf-controls">
+                    <button id="start" class="pure-button pure-button-primary">Start</button>
+                    <button id="stop" class="pure-button">Stop</button>
+                    <button id="clear" class="pure-button">Clear</button>
+                    <button id="save" class="pure-button">Save</button>
+                </div>
+                <div id="log" class="rf-log" aria-live="polite"></div>
+            </div>
+        </div>
+        <div class="page_name" id="page_name">rf_control</div>
+    </div>
+    <script src="ui.js"></script>
+    <script src="send_json_ws.js"></script>
+</body>
+
+</html>

@@ -251,6 +251,26 @@ small screens.
     color: #d32f2f;
 }
 
+.rf-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em;
+}
+
+.rf-log {
+    box-sizing: border-box;
+    height: min(60vh, 700px);
+    overflow: auto;
+    padding: 0.75em;
+    border-radius: 4px;
+    background: #111;
+    color: #eee;
+}
+
+.rf-status-error {
+    color: #d32f2f;
+}
+
 .spinner {
     border: 8px solid #eee;
     border-top: 8px solid #3498db;

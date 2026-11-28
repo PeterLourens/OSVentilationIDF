@@ -30,6 +30,11 @@
     let websocket = null;
     let pollIntervalId = null;
     let buttonsWired = false;
+    let rfLogStreaming = false;
+    let rfJoinStatusPollIntervalId = null;
+    let rfJoinStatusPollAttempts = 0;
+    let rfJoinStatusPollAction = null;
+    let rfJoinStatusSawPending = false;
 
     // Leader election (single-tab polling) using BroadcastChannel when available
     const bc = ('BroadcastChannel' in window) ? new BroadcastChannel('osv_stats_channel') : null;
@@ -95,7 +100,14 @@
             start: 'Start',
             stop: 'Stop',
             save: 'Save',
-            clear: 'Clear'
+            clear: 'Clear',
+            rf_join: 'rf_join',
+            rf_leave: 'rf_leave',
+            rf_speed_low: 'rf_speed_low',
+            rf_speed_medium: 'rf_speed_medium',
+            rf_speed_high: 'rf_speed_high',
+            rf_log_level_debug: 'rf_log_level_debug',
+            rf_log_level_info: 'rf_log_level_info'
         };
 
         Object.keys(map).forEach((id) => {
@@ -107,7 +119,10 @@
 
             btn.addEventListener('click', (ev) => {
                 ev.preventDefault();
-                const payload = map[id];
+                let payload = map[id];
+                const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
+                if (pageName === 'rf_control' && id === 'start') payload = 'rf_debug_start';
+                if (pageName === 'rf_control' && id === 'stop') payload = 'rf_debug_stop';
 
                 // Local UI actions for Save / Clear
                 if (id === 'clear') {
@@ -133,8 +148,18 @@
                 if (websocket && websocket.readyState === WebSocket.OPEN) {
                     websocket.send(payload);
                     logDebug('WS sent:', payload);
+                    if (id === 'start') {
+                        rfLogStreaming = true;
+                        setRfStatus('Starting live CC1101 log stream...');
+                    }
+                    if (id === 'stop') {
+                        rfLogStreaming = false;
+                        setRfStatus('Live log stream stopped.');
+                    }
+                    if (id.startsWith('rf_')) setRfStatus('Sending ' + payload.replace('rf_', '').replace(/_/g, ' ') + ' request...');
                 } else {
                     logWarn('WS not open; dropping command:', payload);
+                    setRfStatus('WebSocket is not connected.', true);
                 }
 
                 // brief visual feedback
@@ -150,8 +175,13 @@
 
     function onOpen() {
         logInfo('WS open', GATEWAY);
+        setRfStatus(rfLogStreaming
+            ? 'WebSocket reconnected; resuming CC1101 logs.'
+            : 'WebSocket connected. Start the stream to view CC1101 logs.');
 
         wireSimpleButtons(); // safe: will only attach once
+        if (rfLogStreaming) websocket.send('rf_debug_start');
+        requestRfJoinStatus();
 
         if (isLeader && !document.hidden) requestPageData();
 
@@ -162,8 +192,19 @@
         }
     }
 
+    window.addEventListener('pagehide', () => {
+        stopRfJoinStatusPolling();
+        const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
+        if (pageName === 'rf_control' && rfLogStreaming &&
+            websocket && websocket.readyState === WebSocket.OPEN) {
+            websocket.send('rf_debug_stop');
+        }
+    });
+
     function onClose() {
         logWarn('WS closed, reconnecting in', RECONNECT_MS, 'ms');
+        setRfStatus('WebSocket disconnected; reconnecting...', true);
+        stopRfJoinStatusPolling();
         if (pollIntervalId) {
             clearInterval(pollIntervalId);
             pollIntervalId = null;
@@ -208,6 +249,7 @@
             }
 
             const key = raw.toLowerCase();
+            if (key === 'rf_control') return;
             const cmd = PAGE_TO_CMD[key] || key;
 
             // Debug line where cmd is defined
@@ -264,6 +306,33 @@
 
         // Route JSON messages using your existing handlers
         const type = obj.type || null;
+
+        if (type === 'rf_command') {
+            const action = obj.action || 'RF command';
+            const message = obj.message || (obj.accepted ? 'queued' : 'failed');
+            setRfStatus(action + ': ' + message, !obj.accepted);
+            if (action === 'join' || action === 'leave') {
+                if (obj.accepted) startRfJoinStatusPolling(action);
+                else stopRfJoinStatusPolling();
+            }
+            return;
+        }
+
+        if (type === 'rf_join_status') {
+            setRfJoinStatus(obj.status);
+            if (rfJoinStatusPollAction === 'join' &&
+                ((obj.status === 'joined' && rfJoinStatusSawPending) ||
+                    obj.status === 'unconfirmed')) {
+                stopRfJoinStatusPolling();
+            } else if (rfJoinStatusPollAction === 'leave' &&
+                obj.status === 'leave_unconfirmed') {
+                stopRfJoinStatusPolling();
+            } else if (obj.status === 'pending') {
+                rfJoinStatusSawPending = true;
+                if (!rfJoinStatusPollIntervalId) startRfJoinStatusPolling('join');
+            }
+            return;
+        }
 
         if (type && type.startsWith('statemachine')) {
             if (typeof handleStatemachineMessage === 'function') {
@@ -324,16 +393,19 @@
 
         // Normalize and split into lines (some messages contain multiple lines)
         const lines = String(text).split(/\r?\n/).filter(l => l.trim().length > 0);
+        const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
 
         for (const rawLine of lines) {
+            if (pageName === 'rf_control' &&
+                !/(?:^|\s)(?:itho_remote|task_cc1101|cc1101):/i.test(rawLine)) continue;
             const line = escapeHtml(rawLine.trim());
 
             // Detect severity prefix (common format in your logs: I/D/W/E)
             let cls = 'log-info';
-            const m = line.match(/^\s*([IDEW])\b/);
+            const m = line.match(/^\s*([VIDEW])\b/);
             if (m) {
                 const sev = m[1];
-                if (sev === 'D') cls = 'log-debug';
+                if (sev === 'D' || sev === 'V') cls = 'log-debug';
                 else if (sev === 'W') cls = 'log-warn';
                 else if (sev === 'E') cls = 'log-error';
                 else cls = 'log-info';
@@ -353,6 +425,59 @@
 
         // Auto-scroll to bottom
         logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setRfStatus(message, isError = false) {
+        const status = document.getElementById('rf_status');
+        if (!status) return;
+        status.textContent = message;
+        status.classList.toggle('rf-status-error', isError);
+    }
+
+    function setRfJoinStatus(status) {
+        const messages = {
+            unknown: 'Unknown - not confirmed since this device started.',
+            pending: 'Join request sent; waiting for fan confirmation.',
+            joined: 'Joined - confirmed by the fan.',
+            unconfirmed: 'Join not confirmed; no matching fan response was received.',
+            leave_unconfirmed: 'Leave command sent; the fan does not confirm unpairing.'
+        };
+        const statusEl = document.getElementById('rf_join_status');
+        if (statusEl) {
+            statusEl.textContent = 'Join status: ' + (messages[status] || messages.unknown);
+        }
+    }
+
+    function requestRfJoinStatus() {
+        const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
+        if (pageName === 'rf_control' && websocket && websocket.readyState === WebSocket.OPEN) {
+            websocket.send('rf_join_status');
+        }
+    }
+
+    function stopRfJoinStatusPolling() {
+        if (rfJoinStatusPollIntervalId) {
+            clearInterval(rfJoinStatusPollIntervalId);
+            rfJoinStatusPollIntervalId = null;
+        }
+        rfJoinStatusPollAction = null;
+        rfJoinStatusSawPending = false;
+    }
+
+    function startRfJoinStatusPolling(action) {
+        stopRfJoinStatusPolling();
+        rfJoinStatusPollAction = action;
+        rfJoinStatusPollAttempts = 0;
+        requestRfJoinStatus();
+        rfJoinStatusPollIntervalId = setInterval(() => {
+            if (!websocket || websocket.readyState !== WebSocket.OPEN ||
+                rfJoinStatusPollAttempts >= 14) {
+                stopRfJoinStatusPolling();
+                return;
+            }
+            rfJoinStatusPollAttempts++;
+            requestRfJoinStatus();
+        }, 500);
     }
 
 
