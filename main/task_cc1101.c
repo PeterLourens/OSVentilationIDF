@@ -21,9 +21,6 @@
 #include "logging.h"
 #include "task_cc1101.h"
 
-#define CC1101_NOTIFY_RECEIVE (1UL << 0)
-#define CC1101_NOTIFY_REQUEST (1UL << 1)
-
 static const char *TAG = "task_cc1101";
 static StaticTask_t cc1101_tcb;
 EXT_RAM_BSS_ATTR static StackType_t cc1101_stack[4096];
@@ -52,8 +49,7 @@ static void IRAM_ATTR cc1101_rx_isr(void *arg)
     BaseType_t higher_priority_task_woken = pdFALSE;
     if (s_task != NULL)
     {
-        xTaskNotifyFromISR(s_task, CC1101_NOTIFY_RECEIVE, eSetBits,
-                           &higher_priority_task_woken);
+        xTaskNotifyFromISR(s_task, CC1101_NOTIFY_RECEIVE, eSetBits, &higher_priority_task_woken);
     }
     if (higher_priority_task_woken)
     {
@@ -84,24 +80,21 @@ static esp_err_t configure_rx_interrupt(void)
     esp_err_t err = gpio_config(&config);
     if (err != ESP_OK)
     {
-        LOGE(TAG, "Failed to configure CC1101 GDO/INT GPIO %d: %s",
-             pin, esp_err_to_name(err));
+        LOGE(TAG, "Failed to configure CC1101 GDO/INT GPIO %d: %s", pin, esp_err_to_name(err));
         return err;
     }
 
     err = gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
     {
-        LOGE(TAG, "Failed to install GPIO ISR service for CC1101: %s",
-             esp_err_to_name(err));
+        LOGE(TAG, "Failed to install GPIO ISR service for CC1101: %s", esp_err_to_name(err));
         return err;
     }
 
     err = gpio_isr_handler_add((gpio_num_t)pin, cc1101_rx_isr, NULL);
     if (err != ESP_OK)
     {
-        LOGE(TAG, "Failed to attach CC1101 receive interrupt on GPIO %d: %s",
-             pin, esp_err_to_name(err));
+        LOGE(TAG, "Failed to attach CC1101 receive interrupt on GPIO %d: %s", pin, esp_err_to_name(err));
         return err;
     }
 
@@ -154,14 +147,7 @@ void start_task_cc1101(void)
         return;
     }
 
-    s_task = xTaskCreateStatic(
-        task_cc1101_code,
-        "cc1101",
-        cc1101_stack_size,
-        NULL,
-        5,
-        cc1101_stack,
-        &cc1101_tcb);
+    s_task = xTaskCreateStatic(task_cc1101_code, "cc1101", cc1101_stack_size, NULL, 5, cc1101_stack, &cc1101_tcb);
 
     if (s_task == NULL)
     {
@@ -253,8 +239,7 @@ void task_cc1101_code(void *pvParameters)
             break;
         }
 
-        LOGW(TAG, "CC1101 RF initialization/listen failed: %s; retrying in 5 seconds",
-             esp_err_to_name(err));
+        LOGW(TAG, "CC1101 RF initialization/listen failed: %s; retrying in 5 seconds", esp_err_to_name(err));
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 
@@ -263,8 +248,7 @@ void task_cc1101_code(void *pvParameters)
     for (;;)
     {
         uint32_t notifications = 0;
-        BaseType_t notified = xTaskNotifyWait(0, UINT32_MAX, &notifications,
-                                              pdMS_TO_TICKS(1000));
+        BaseType_t notified = xTaskNotifyWait(0, UINT32_MAX, &notifications, pdMS_TO_TICKS(1000));
         if (notified != pdTRUE)
         {
             err = itho_remote_check_receive();
@@ -279,13 +263,11 @@ void task_cc1101_code(void *pvParameters)
             err = itho_remote_receive_packet();
             if (err != ESP_OK)
             {
-                LOGW(TAG, "Failed to read/decode received CC1101 packet: %s",
-                     esp_err_to_name(err));
+                LOGW(TAG, "Failed to read/decode received CC1101 packet: %s", esp_err_to_name(err));
                 esp_err_t restart_err = itho_remote_start_receive();
                 if (restart_err != ESP_OK)
                 {
-                    LOGE(TAG, "Failed to restart CC1101 receiver: %s",
-                         esp_err_to_name(restart_err));
+                    LOGE(TAG, "Failed to restart CC1101 receiver: %s", esp_err_to_name(restart_err));
                 }
             }
         }
@@ -328,8 +310,7 @@ void task_cc1101_code(void *pvParameters)
             }
             if (receive_err != ESP_OK)
             {
-                LOGE(TAG, "Failed to resume CC1101 listening after send: %s",
-                     esp_err_to_name(receive_err));
+                LOGE(TAG, "Failed to resume CC1101 listening after send: %s", esp_err_to_name(receive_err));
             }
         }
     }

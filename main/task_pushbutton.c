@@ -111,8 +111,7 @@ static void handle_stable_button_state(gpio_num_t pin, button_state_t states[2])
     if (state->press_tick_valid)
     {
         TickType_t now = xTaskGetTickCount();
-        uint32_t duration_ms =
-            (uint32_t)((now - state->press_tick) * portTICK_PERIOD_MS);
+        uint32_t duration_ms = (uint32_t)((now - state->press_tick) * portTICK_PERIOD_MS);
         state->press_tick_valid = false;
 
         if (duration_ms < LONG_PRESS_MS)

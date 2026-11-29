@@ -16,6 +16,9 @@
 
 #include "esp_err.h"
 
+#define CC1101_NOTIFY_RECEIVE (1UL << 0)
+#define CC1101_NOTIFY_REQUEST (1UL << 1)
+
 void start_task_cc1101(void);
 void task_cc1101_code(void *pvParameters);
 esp_err_t cc1101_task_request_join(void);
