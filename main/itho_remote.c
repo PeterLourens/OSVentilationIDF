@@ -25,84 +25,6 @@
 
 static const char *TAG = "itho_remote";
 
-#define ITHO_FRAME_CAPACITY 162
-#define ITHO_FIFO_CAPACITY 64
-#define ITHO_FIFO_SAFE_LOAD (ITHO_FIFO_CAPACITY - 3)
-#define ITHO_SEND_RETRIES 3
-#define ITHO_RETRY_DELAY_MS 40
-#define ITHO_TX_TIMEOUT_US 500000
-#define ITHO_RX_PACKET_TIMEOUT_US 200000
-#define ITHO_RX_SILENCE_US 5000
-#define ITHO_RX_DEDUP_WINDOW_US 500000
-#define ITHO_RX_DEDUP_SLOTS 8
-#define ITHO_STATUS_STABILIZE_ATTEMPTS 8
-#define ITHO_JOIN_TIMEOUT_US 5000000
-#define ITHO_MESSAGE_TYPE_W 2
-#define ITHO_BIND_OPCODE 0x1FC9
-
-#define CC1101_IOCFG1 0x01
-#define CC1101_IOCFG0 0x02
-#define CC1101_IOCFG2 0x00
-#define CC1101_SYNC1 0x04
-#define CC1101_SYNC0 0x05
-#define CC1101_PKTLEN 0x06
-#define CC1101_PKTCTRL1 0x07
-#define CC1101_PKTCTRL0 0x08
-#define CC1101_ADDR 0x09
-#define CC1101_CHANNR 0x0A
-#define CC1101_FSCTRL1 0x0B
-#define CC1101_FSCTRL0 0x0C
-#define CC1101_FREQ2 0x0D
-#define CC1101_FREQ1 0x0E
-#define CC1101_FREQ0 0x0F
-#define CC1101_MDMCFG4 0x10
-#define CC1101_MDMCFG3 0x11
-#define CC1101_MDMCFG2 0x12
-#define CC1101_MDMCFG1 0x13
-#define CC1101_MDMCFG0 0x14
-#define CC1101_DEVIATN 0x15
-#define CC1101_MCSM0 0x18
-#define CC1101_FOCCFG 0x19
-#define CC1101_BSCFG 0x1A
-#define CC1101_AGCCTRL2 0x1B
-#define CC1101_AGCCTRL1 0x1C
-#define CC1101_AGCCTRL0 0x1D
-#define CC1101_FREND1 0x21
-#define CC1101_FREND0 0x22
-#define CC1101_FSCAL3 0x23
-#define CC1101_FSCAL2 0x24
-#define CC1101_FSCAL1 0x25
-#define CC1101_FSCAL0 0x26
-#define CC1101_FSTEST 0x29
-#define CC1101_TEST2 0x2C
-#define CC1101_TEST1 0x2D
-#define CC1101_TEST0 0x2E
-#define CC1101_TXFIFO 0x3F
-#define CC1101_RXFIFO 0x3F
-#define CC1101_STATUS_LQI 0x33
-#define CC1101_STATUS_RSSI 0x34
-#define CC1101_STATUS_MARCSTATE 0x35
-#define CC1101_STATUS_TXBYTES 0x3A
-#define CC1101_STATUS_RXBYTES 0x3B
-
-#define CC1101_STROBE_IDLE 0x36
-#define CC1101_STROBE_FLUSH_RX 0x3A
-#define CC1101_STROBE_SLEEP 0x39
-#define CC1101_STROBE_TX 0x35
-#define CC1101_STROBE_FLUSH_TX 0x3B
-#define CC1101_STROBE_CALIBRATE 0x33
-#define CC1101_STROBE_RX 0x34
-
-#define CC1101_MARCSTATE_MASK 0x1F
-#define CC1101_MARCSTATE_IDLE 0x01
-#define CC1101_MARCSTATE_RX 0x0D
-#define CC1101_MARCSTATE_RXFIFO_OVERFLOW 0x11
-#define CC1101_MARCSTATE_TXFIFO_UNDERFLOW 0x16
-#define CC1101_TXBYTES_UNDERFLOW 0x80
-#define CC1101_TXBYTES_COUNT_MASK 0x7F
-#define CC1101_RXBYTES_OVERFLOW 0x80
-#define CC1101_RXBYTES_COUNT_MASK 0x7F
-
 typedef struct
 {
     uint8_t address;
@@ -138,8 +60,7 @@ itho_remote_join_status_t itho_remote_get_join_status(void)
     const int64_t now = esp_timer_get_time();
     bool timed_out = false;
     portENTER_CRITICAL(&s_join_status_mux);
-    if (s_join_status == ITHO_REMOTE_JOIN_STATUS_PENDING &&
-        now >= s_join_status_deadline_us)
+    if (s_join_status == ITHO_REMOTE_JOIN_STATUS_PENDING && now >= s_join_status_deadline_us)
     {
         s_join_status = ITHO_REMOTE_JOIN_STATUS_UNCONFIRMED;
         s_join_status_deadline_us = 0;
@@ -202,8 +123,7 @@ esp_err_t itho_remote_init(void)
     s_remote_id[2] = (uint8_t)(mac[5] - 1);
     s_command_counter = 0;
 
-    ESP_LOGI(TAG, "Itho virtual remote ID: %02X:%02X:%02X",
-             s_remote_id[0], s_remote_id[1], s_remote_id[2]);
+    ESP_LOGI(TAG, "Itho virtual remote ID: %02X:%02X:%02X", s_remote_id[0], s_remote_id[1], s_remote_id[2]);
     return ESP_OK;
 }
 
@@ -224,11 +144,9 @@ static esp_err_t wait_for_marcstate(uint8_t expected_state)
         {
             return ESP_OK;
         }
-        if (marcstate == CC1101_MARCSTATE_RXFIFO_OVERFLOW ||
-            marcstate == CC1101_MARCSTATE_TXFIFO_UNDERFLOW)
+        if (marcstate == CC1101_MARCSTATE_RXFIFO_OVERFLOW || marcstate == CC1101_MARCSTATE_TXFIFO_UNDERFLOW)
         {
-            ESP_LOGE(TAG, "CC1101 entered FIFO error state 0x%02X while waiting for 0x%02X",
-                     marcstate, expected_state);
+            ESP_LOGE(TAG, "CC1101 entered FIFO error state 0x%02X while waiting for 0x%02X", marcstate, expected_state);
             return ESP_ERR_INVALID_RESPONSE;
         }
         if (esp_timer_get_time() >= deadline)
@@ -553,6 +471,7 @@ static esp_err_t prepare_transmit(size_t frame_length)
         {CC1101_ADDR, 0x00},
         {CC1101_PKTLEN, 0xFF},
     };
+
     static const register_setting_t tx_settings[] = {
         {CC1101_MDMCFG4, 0x5A},
         {CC1101_MDMCFG3, 0x83},
@@ -560,6 +479,7 @@ static esp_err_t prepare_transmit(size_t frame_length)
         {CC1101_IOCFG0, 0x2D},
         {CC1101_IOCFG1, 0x0B},
     };
+
     static const register_setting_t fifo_settings[] = {
         {CC1101_MDMCFG4, 0x5A},
         {CC1101_MDMCFG3, 0x83},
@@ -1090,9 +1010,7 @@ static bool parse_received_message(const uint8_t *decoded, size_t decoded_length
 
 static void confirm_virtual_remote_join(const received_itho_message_t *message)
 {
-    if (((message->header >> 4) & 0x03) != ITHO_MESSAGE_TYPE_W ||
-        message->opcode != ITHO_BIND_OPCODE ||
-        message->device_id1 != read_decoded_id(s_remote_id, 0))
+    if (((message->header >> 4) & 0x03) != ITHO_MESSAGE_TYPE_W || message->opcode != ITHO_BIND_OPCODE || message->device_id1 != read_decoded_id(s_remote_id, 0))
     {
         return;
     }
