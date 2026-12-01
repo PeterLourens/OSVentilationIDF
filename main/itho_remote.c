@@ -399,13 +399,14 @@ static esp_err_t build_frame(const uint8_t *command, size_t command_length, bool
     }
 
     size_t decoded_length = 0;
-    decoded[decoded_length++] = 0x16;
-    memcpy(&decoded[decoded_length], s_remote_id, sizeof(s_remote_id));
-    decoded_length += sizeof(s_remote_id);
-    decoded[decoded_length++] = ++s_command_counter;
-
     if (is_join)
     {
+        decoded[decoded_length++] = 0x18;
+        memcpy(&decoded[decoded_length], s_remote_id, sizeof(s_remote_id));
+        decoded_length += sizeof(s_remote_id);
+        memcpy(&decoded[decoded_length], s_remote_id, sizeof(s_remote_id));
+        decoded_length += sizeof(s_remote_id);
+
         uint8_t join_command[sizeof(s_join_command)];
         memcpy(join_command, s_join_command, sizeof(join_command));
         memcpy(&join_command[6], s_remote_id, sizeof(s_remote_id));
@@ -415,6 +416,11 @@ static esp_err_t build_frame(const uint8_t *command, size_t command_length, bool
     }
     else
     {
+        decoded[decoded_length++] = 0x16;
+        memcpy(&decoded[decoded_length], s_remote_id, sizeof(s_remote_id));
+        decoded_length += sizeof(s_remote_id);
+        decoded[decoded_length++] = ++s_command_counter;
+
         memcpy(&decoded[decoded_length], command, command_length);
         decoded_length += command_length;
     }
@@ -1123,7 +1129,7 @@ static bool is_duplicate_received_message(const uint8_t *decoded, const received
 
 static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_t rssi, uint8_t lqi)
 {
-    uint8_t decoded[64];
+    uint8_t decoded[ITHO_DECODED_CAPACITY];
     size_t decoded_length = 0;
     esp_err_t err = decode_received_frame(frame, frame_length, decoded,
                                           sizeof(decoded), &decoded_length);
@@ -1149,8 +1155,8 @@ static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_
     const char *command = received_command_name(decoded, &message);
     const char *message_type[] = {"RQ", "I", "W", "RP"};
     const char *param0 = message.has_param0 ? "set" : "none";
-    char payload_hex[97];
-    size_t shown_payload_length = message.payload_length < 32 ? message.payload_length : 32;
+    char payload_hex[ITHO_DECODED_CAPACITY * 3 + 1];
+    size_t shown_payload_length = message.payload_length;
     format_hex(&decoded[message.payload_position], shown_payload_length, payload_hex, sizeof(payload_hex));
     if (shown_payload_length == 0)
     {
@@ -1167,25 +1173,16 @@ static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_
 
     confirm_virtual_remote_join(&message);
 
-    if (is_duplicate_received_message(decoded, &message))
-    {
-        return;
-    }
-
-    if (strcmp(command, "unknown") == 0)
-    {
-        ESP_LOGD(TAG, "Ignoring unrecognized Itho message: opcode=0x%04X payload[%u]=%s", message.opcode, (unsigned int)message.payload_length, payload_hex);
-        return;
-    }
+    const bool duplicate = is_duplicate_received_message(decoded, &message);
 
     ESP_LOGI(TAG,
              "RX Itho %s id=%06lX/%06lX/%06lX opcode=0x%04X (%s) "
-             "param0=%s:0x%02X payload[%u]=%s checksum=OK RSSI=0x%02X LQI=0x%02X",
+             "param0=%s:0x%02X payload[%u]=%s checksum=OK duplicate=%s RSSI=0x%02X LQI=0x%02X",
              message_type[(message.header >> 4) & 0x03],
              (unsigned long)message.device_id0, (unsigned long)message.device_id1,
              (unsigned long)message.device_id2, message.opcode, command,
              param0, message.param0, (unsigned int)message.payload_length,
-             payload_hex, rssi, lqi);
+             payload_hex, duplicate ? "yes" : "no", rssi, lqi);
 }
 
 esp_err_t itho_remote_receive_packet(void)
@@ -1215,7 +1212,11 @@ esp_err_t itho_remote_receive_packet(void)
     }
     if (err == ESP_ERR_INVALID_SIZE)
     {
-        ESP_LOGD(TAG, "Discarded RF capture exceeding the %u-byte buffer", (unsigned int)ITHO_FRAME_CAPACITY);
+        char raw_hex[73];
+        size_t shown_length = frame_length < 24 ? frame_length : 24;
+        format_hex(frame, shown_length, raw_hex, sizeof(raw_hex));
+        ESP_LOGW(TAG, "Discarded RF capture exceeding %u-byte buffer (captured=%u, first bytes: %s)",
+                 (unsigned int)ITHO_FRAME_CAPACITY, (unsigned int)frame_length, raw_hex);
         return ESP_OK;
     }
     return err;
@@ -1243,6 +1244,8 @@ esp_err_t itho_remote_send_join(void)
 {
     set_join_status(ITHO_REMOTE_JOIN_STATUS_PENDING,
                     esp_timer_get_time() + ITHO_JOIN_TIMEOUT_US);
+    ESP_LOGI(TAG, "Sending RFTCVE join request from remote ID %02X:%02X:%02X",
+             s_remote_id[0], s_remote_id[1], s_remote_id[2]);
     esp_err_t err = send_command(s_join_command, sizeof(s_join_command), true);
     if (err != ESP_OK)
     {
