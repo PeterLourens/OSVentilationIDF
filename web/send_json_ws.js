@@ -31,7 +31,9 @@
     let pollIntervalId = null;
     let buttonsWired = false;
     let rfLogStreaming = false;
+    let rfLogPartialLine = '';
     let rfJoinStatusPollIntervalId = null;
+    let rfJoinStatusRefreshIntervalId = null;
     let rfJoinStatusPollAttempts = 0;
     let rfJoinStatusPollAction = null;
     let rfJoinStatusSawPending = false;
@@ -128,6 +130,7 @@
                 if (id === 'clear') {
                     const logEl = document.getElementById('log');
                     if (logEl) while (logEl.firstChild) logEl.removeChild(logEl.firstChild);
+                    rfLogPartialLine = '';
                 } else if (id === 'save') {
                     const logEl = document.getElementById('log');
                     if (logEl) {
@@ -150,10 +153,12 @@
                     logDebug('WS sent:', payload);
                     if (id === 'start') {
                         rfLogStreaming = true;
+                        rfLogPartialLine = '';
                         setRfStatus('Starting live CC1101 log stream...');
                     }
                     if (id === 'stop') {
                         rfLogStreaming = false;
+                        rfLogPartialLine = '';
                         setRfStatus('Live log stream stopped.');
                     }
                     if (id.startsWith('rf_')) setRfStatus('Sending ' + payload.replace('rf_', '').replace(/_/g, ' ') + ' request...');
@@ -182,6 +187,11 @@
         wireSimpleButtons(); // safe: will only attach once
         if (rfLogStreaming) websocket.send('rf_debug_start');
         requestRfJoinStatus();
+        if (!rfJoinStatusRefreshIntervalId) {
+            rfJoinStatusRefreshIntervalId = setInterval(() => {
+                if (!document.hidden) requestRfJoinStatus();
+            }, 1000);
+        }
 
         if (isLeader && !document.hidden) requestPageData();
 
@@ -194,6 +204,10 @@
 
     window.addEventListener('pagehide', () => {
         stopRfJoinStatusPolling();
+        if (rfJoinStatusRefreshIntervalId) {
+            clearInterval(rfJoinStatusRefreshIntervalId);
+            rfJoinStatusRefreshIntervalId = null;
+        }
         const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
         if (pageName === 'rf_control' && rfLogStreaming &&
             websocket && websocket.readyState === WebSocket.OPEN) {
@@ -205,6 +219,10 @@
         logWarn('WS closed, reconnecting in', RECONNECT_MS, 'ms');
         setRfStatus('WebSocket disconnected; reconnecting...', true);
         stopRfJoinStatusPolling();
+        if (rfJoinStatusRefreshIntervalId) {
+            clearInterval(rfJoinStatusRefreshIntervalId);
+            rfJoinStatusRefreshIntervalId = null;
+        }
         if (pollIntervalId) {
             clearInterval(pollIntervalId);
             pollIntervalId = null;
@@ -391,13 +409,20 @@
             return;
         }
 
-        // Normalize and split into lines (some messages contain multiple lines)
-        const lines = String(text).split(/\r?\n/).filter(l => l.trim().length > 0);
         const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
+        let lines;
+        if (pageName === 'rf_control') {
+            const parts = (rfLogPartialLine + String(text)).split(/\r?\n/);
+            rfLogPartialLine = parts.pop() || '';
+            lines = parts.filter(line =>
+                line.trim().length > 0 &&
+                /(?:^|\s)(?:itho_remote|task_cc1101|task_pushbutton|cc1101):/i.test(line));
+        } else {
+            rfLogPartialLine = '';
+            lines = String(text).split(/\r?\n/).filter(line => line.trim().length > 0);
+        }
 
         for (const rawLine of lines) {
-            if (pageName === 'rf_control' &&
-                !/(?:^|\s)(?:itho_remote|task_cc1101|cc1101):/i.test(rawLine)) continue;
             const line = escapeHtml(rawLine.trim());
 
             // Detect severity prefix (common format in your logs: I/D/W/E)
