@@ -92,10 +92,17 @@
 
 typedef enum
 {
+    ITHO_RF_PROTOCOL_NEW,
+    ITHO_RF_PROTOCOL_OLD,
+} itho_rf_protocol_t;
+
+typedef enum
+{
     ITHO_REMOTE_JOIN_STATUS_UNKNOWN,
     ITHO_REMOTE_JOIN_STATUS_PENDING,
     ITHO_REMOTE_JOIN_STATUS_JOINED,
     ITHO_REMOTE_JOIN_STATUS_UNCONFIRMED,
+    ITHO_REMOTE_JOIN_STATUS_OLD_PROTOCOL_SENT,
     ITHO_REMOTE_JOIN_STATUS_LEAVE_UNCONFIRMED,
 } itho_remote_join_status_t;
 
@@ -104,6 +111,8 @@ esp_err_t itho_remote_start_receive(void);
 esp_err_t itho_remote_receive_packet(void);
 esp_err_t itho_remote_check_receive(void);
 itho_remote_join_status_t itho_remote_get_join_status(void);
+itho_rf_protocol_t itho_remote_get_protocol(void);
+esp_err_t itho_remote_set_protocol(itho_rf_protocol_t protocol);
 esp_err_t itho_remote_send_join(void);
 esp_err_t itho_remote_send_leave(void);
 esp_err_t itho_remote_send_speed(uint8_t speed);

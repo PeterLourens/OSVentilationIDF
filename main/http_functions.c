@@ -223,6 +223,32 @@ static esp_err_t send_rf_command_result(httpd_req_t *req, const char *action, es
     return send_rf_result(req, action, result == ESP_OK, result == ESP_OK ? "queued" : esp_err_to_name(result));
 }
 
+static esp_err_t send_rf_protocol_status(httpd_req_t *req)
+{
+    const char *protocol = itho_remote_get_protocol() == ITHO_RF_PROTOCOL_OLD ? "old" : "new";
+    char response[80];
+    int response_length = snprintf(response, sizeof(response),
+                                   "{\"type\":\"rf_protocol\",\"protocol\":\"%s\"}",
+                                   protocol);
+    if (response_length < 0 || (size_t)response_length >= sizeof(response))
+    {
+        LOGE(TAG, "Failed to format RF protocol status response");
+        return ESP_FAIL;
+    }
+
+    httpd_ws_frame_t frame = {
+        .type = HTTPD_WS_TYPE_TEXT,
+        .payload = (uint8_t *)response,
+        .len = (size_t)response_length,
+    };
+    esp_err_t err = httpd_ws_send_frame(req, &frame);
+    if (err != ESP_OK)
+    {
+        LOGW(TAG, "Failed to send RF protocol status: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
 static esp_err_t send_rf_join_status(httpd_req_t *req)
 {
     const char *status;
@@ -236,6 +262,9 @@ static esp_err_t send_rf_join_status(httpd_req_t *req)
         break;
     case ITHO_REMOTE_JOIN_STATUS_UNCONFIRMED:
         status = "unconfirmed";
+        break;
+    case ITHO_REMOTE_JOIN_STATUS_OLD_PROTOCOL_SENT:
+        status = "old_protocol_sent";
         break;
     case ITHO_REMOTE_JOIN_STATUS_LEAVE_UNCONFIRMED:
         status = "leave_unconfirmed";
@@ -387,6 +416,33 @@ static esp_err_t websocket_handler(httpd_req_t *req)
         if (strcmp((char *)ws_pkt.payload, "rf_join_status") == 0)
         {
             send_rf_join_status(req);
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_protocol_status") == 0)
+        {
+            send_rf_protocol_status(req);
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_protocol_old") == 0)
+        {
+            esp_err_t protocol_err = itho_remote_set_protocol(ITHO_RF_PROTOCOL_OLD);
+            send_rf_result(req, "protocol", protocol_err == ESP_OK,
+                           protocol_err == ESP_OK ? "saved" : esp_err_to_name(protocol_err));
+            if (protocol_err == ESP_OK)
+            {
+                send_rf_protocol_status(req);
+            }
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "rf_protocol_new") == 0)
+        {
+            esp_err_t protocol_err = itho_remote_set_protocol(ITHO_RF_PROTOCOL_NEW);
+            send_rf_result(req, "protocol", protocol_err == ESP_OK,
+                           protocol_err == ESP_OK ? "saved" : esp_err_to_name(protocol_err));
+            if (protocol_err == ESP_OK)
+            {
+                send_rf_protocol_status(req);
+            }
         }
 
         if (strcmp((char *)ws_pkt.payload, "rf_join") == 0)
