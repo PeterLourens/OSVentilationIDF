@@ -1,8 +1,10 @@
 /*
  * Derived from IthoCC1101 by Klusjesman, supersjimmie, and arjenhiemstra.
  * Upstream source: https://github.com/arjenhiemstra/ithowifi/tree/a93b17c0a20596912656f6e354e5e3f259ab2f9e/software/NRG_itho_wifi/main/cc1101
+ * Legacy frame reference: https://github.com/arjenhiemstra/ithowifi/blob/13b28fd910f6a2ca940bb358e58c8834ba14040d/software/NRG_itho_wifi/main/cc1101/legacy_protocol.h
  * The remote packet layout, RFTCVE commands, modulation settings, receive
  * configuration, framing, checksum, and bit encoding follow that GPL-3.0 implementation.
+ * The pre-RAMSES frame format follows its legacy_protocol.h.
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
@@ -22,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "globals.h"
+#include "nvs.h"
 
 static const char *TAG = "itho_remote";
 
@@ -32,12 +35,27 @@ typedef struct
 } register_setting_t;
 
 static esp_err_t write_settings(const register_setting_t *settings, size_t count);
+static void set_join_status(itho_remote_join_status_t status, int64_t deadline_us);
 
 static uint8_t s_remote_id[3];
 static uint8_t s_command_counter;
 static portMUX_TYPE s_join_status_mux = portMUX_INITIALIZER_UNLOCKED;
 static itho_remote_join_status_t s_join_status = ITHO_REMOTE_JOIN_STATUS_UNKNOWN;
 static int64_t s_join_status_deadline_us;
+static portMUX_TYPE s_protocol_mux = portMUX_INITIALIZER_UNLOCKED;
+static itho_rf_protocol_t s_protocol = ITHO_RF_PROTOCOL_NEW;
+static uint8_t s_legacy_previous_frame = 85;
+
+enum
+{
+    ITHO_LEGACY_FRAME_LENGTH = 19,
+    ITHO_LEGACY_REPEAT_COUNT = 3,
+    ITHO_LEGACY_CMD_LOW = 0xEFFD,
+    ITHO_LEGACY_CMD_MEDIUM = 0xEFF8,
+    ITHO_LEGACY_CMD_HIGH = 0xEFF4,
+    ITHO_LEGACY_CMD_JOIN = 0x01FE,
+    ITHO_LEGACY_CMD_LEAVE = 0x03FD,
+};
 
 static const uint8_t s_pa_table[8] = {0x6F, 0x26, 0x2E, 0x8C, 0x87, 0xCD, 0xC7, 0xC0};
 static const uint8_t s_pa_table_receive[8] = {0x6F, 0x26, 0x2E, 0x7F, 0x8A, 0x84, 0xCA, 0xC4};
@@ -46,6 +64,91 @@ static const uint8_t s_leave_command[] = {0x1F, 0xC9, 0x06, 0x00, 0x1F, 0xC9, 0x
 static const uint8_t s_speed_low_command[] = {0x22, 0xF1, 0x03, 0x00, 0x02, 0x04};
 static const uint8_t s_speed_medium_command[] = {0x22, 0xF1, 0x03, 0x00, 0x03, 0x04};
 static const uint8_t s_speed_high_command[] = {0x22, 0xF1, 0x03, 0x00, 0x04, 0x04};
+
+static esp_err_t load_protocol(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("itho_rf", NVS_READONLY, &handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND)
+    {
+        ESP_LOGI(TAG, "RF protocol setting not found; using new protocol");
+        return ESP_OK;
+    }
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to open RF protocol settings: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    uint8_t stored_protocol = ITHO_RF_PROTOCOL_NEW;
+    err = nvs_get_u8(handle, "protocol", &stored_protocol);
+    nvs_close(handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND)
+    {
+        ESP_LOGI(TAG, "RF protocol setting not found; using new protocol");
+        return ESP_OK;
+    }
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to read RF protocol setting: %s", esp_err_to_name(err));
+        return err;
+    }
+    if (stored_protocol > ITHO_RF_PROTOCOL_OLD)
+    {
+        ESP_LOGW(TAG, "Invalid stored RF protocol %u; using new protocol", stored_protocol);
+        return ESP_OK;
+    }
+
+    s_protocol = (itho_rf_protocol_t)stored_protocol;
+    ESP_LOGI(TAG, "Using %s Itho RF protocol",
+             s_protocol == ITHO_RF_PROTOCOL_OLD ? "old" : "new");
+    return ESP_OK;
+}
+
+itho_rf_protocol_t itho_remote_get_protocol(void)
+{
+    portENTER_CRITICAL(&s_protocol_mux);
+    itho_rf_protocol_t protocol = s_protocol;
+    portEXIT_CRITICAL(&s_protocol_mux);
+    return protocol;
+}
+
+esp_err_t itho_remote_set_protocol(itho_rf_protocol_t protocol)
+{
+    if (protocol != ITHO_RF_PROTOCOL_NEW && protocol != ITHO_RF_PROTOCOL_OLD)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("itho_rf", NVS_READWRITE, &handle);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to open RF protocol settings for writing: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = nvs_set_u8(handle, "protocol", (uint8_t)protocol);
+    if (err == ESP_OK)
+    {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to save RF protocol setting: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    portENTER_CRITICAL(&s_protocol_mux);
+    s_protocol = protocol;
+    portEXIT_CRITICAL(&s_protocol_mux);
+    s_legacy_previous_frame = 85;
+    set_join_status(ITHO_REMOTE_JOIN_STATUS_UNKNOWN, 0);
+    ESP_LOGI(TAG, "Selected %s Itho RF protocol",
+             protocol == ITHO_RF_PROTOCOL_OLD ? "old" : "new");
+    return ESP_OK;
+}
 
 static void set_join_status(itho_remote_join_status_t status, int64_t deadline_us)
 {
@@ -110,8 +213,14 @@ esp_err_t itho_remote_init(void)
 {
     set_join_status(ITHO_REMOTE_JOIN_STATUS_UNKNOWN, 0);
 
+    esp_err_t err = load_protocol();
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
     uint8_t mac[6];
-    esp_err_t err = esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    err = esp_read_mac(mac, ESP_MAC_WIFI_STA);
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "Failed to read station MAC for virtual remote ID: %s", esp_err_to_name(err));
@@ -449,7 +558,69 @@ static esp_err_t write_settings(const register_setting_t *settings, size_t count
     return ESP_OK;
 }
 
-static esp_err_t prepare_transmit(size_t frame_length)
+static uint8_t legacy_crc(uint64_t data)
+{
+    uint8_t remainder = 0;
+    for (int bit = 39; bit >= 0; bit--)
+    {
+        uint8_t top = remainder >> 7;
+        remainder <<= 1;
+        if ((top ^ (uint8_t)((data >> bit) & 1U)) != 0)
+        {
+            remainder ^= 0x8C;
+        }
+    }
+    return remainder ^ 0x6A;
+}
+
+static void legacy_put_bit(uint8_t frame[ITHO_LEGACY_FRAME_LENGTH], size_t *position, uint8_t value)
+{
+    if (value != 0)
+    {
+        frame[*position / 8] |= (uint8_t)(1U << (7U - (*position % 8U)));
+    }
+    (*position)++;
+}
+
+static void legacy_put_byte(uint8_t frame[ITHO_LEGACY_FRAME_LENGTH], size_t *position,
+                            uint8_t value, int highest_bit)
+{
+    for (int bit = highest_bit; bit >= 0; bit--)
+    {
+        legacy_put_bit(frame, position, (uint8_t)((value >> bit) & 1U));
+    }
+}
+
+static void build_legacy_frame(uint16_t remote_id, uint16_t command, uint8_t previous,
+                               uint8_t frame[ITHO_LEGACY_FRAME_LENGTH])
+{
+    const bool is_join_leave = command == ITHO_LEGACY_CMD_JOIN || command == ITHO_LEGACY_CMD_LEAVE;
+    const uint64_t data = (0x5DULL << 32) |
+                          ((uint64_t)(remote_id & 0x7FFFU) << 17) |
+                          ((uint64_t)(is_join_leave ? 0U : 1U) << 16) |
+                          command;
+    const uint64_t message = (data << 8) | legacy_crc(data);
+    static const uint8_t preamble[] = {170, 170, 170, 173};
+    size_t position = 0;
+
+    memset(frame, 0, ITHO_LEGACY_FRAME_LENGTH);
+    for (size_t i = 0; i < sizeof(preamble); i++)
+    {
+        legacy_put_byte(frame, &position, preamble[i], 7);
+    }
+    legacy_put_bit(frame, &position, 0);
+    for (int bit = 47; bit >= 0; bit--)
+    {
+        uint8_t value = (uint8_t)((message >> bit) & 1U);
+        legacy_put_bit(frame, &position, value);
+        legacy_put_bit(frame, &position, (uint8_t)!value);
+    }
+    legacy_put_byte(frame, &position, 170, 6);
+    legacy_put_byte(frame, &position, 171, 7);
+    legacy_put_byte(frame, &position, previous, 7);
+}
+
+static esp_err_t prepare_transmit(size_t frame_length, bool legacy_protocol)
 {
     static const register_setting_t base_settings[] = {
         {CC1101_IOCFG0, 0x2E},
@@ -478,7 +649,7 @@ static esp_err_t prepare_transmit(size_t frame_length)
         {CC1101_PKTLEN, 0xFF},
     };
 
-    static const register_setting_t tx_settings[] = {
+    static const register_setting_t new_tx_settings[] = {
         {CC1101_MDMCFG4, 0x5A},
         {CC1101_MDMCFG3, 0x83},
         {CC1101_DEVIATN, 0x50},
@@ -486,7 +657,15 @@ static esp_err_t prepare_transmit(size_t frame_length)
         {CC1101_IOCFG1, 0x0B},
     };
 
-    static const register_setting_t fifo_settings[] = {
+    static const register_setting_t old_tx_settings[] = {
+        {CC1101_MDMCFG4, 0x68},
+        {CC1101_MDMCFG3, 0x43},
+        {CC1101_DEVIATN, 0x40},
+        {CC1101_IOCFG0, 0x2D},
+        {CC1101_IOCFG1, 0x0B},
+    };
+
+    static const register_setting_t new_fifo_settings[] = {
         {CC1101_MDMCFG4, 0x5A},
         {CC1101_MDMCFG3, 0x83},
         {CC1101_DEVIATN, 0x50},
@@ -495,6 +674,25 @@ static esp_err_t prepare_transmit(size_t frame_length)
         {CC1101_PKTCTRL0, 0x00},
         {CC1101_PKTCTRL1, 0x00},
     };
+
+    static const register_setting_t old_fifo_settings[] = {
+        {CC1101_MDMCFG4, 0x68},
+        {CC1101_MDMCFG3, 0x43},
+        {CC1101_DEVIATN, 0x40},
+        {CC1101_IOCFG0, 0x2E},
+        {CC1101_IOCFG1, 0x2E},
+        {CC1101_PKTCTRL0, 0x00},
+        {CC1101_PKTCTRL1, 0x00},
+    };
+
+    const register_setting_t *tx_settings = legacy_protocol ? old_tx_settings : new_tx_settings;
+    const size_t tx_settings_count = legacy_protocol
+                                         ? sizeof(old_tx_settings) / sizeof(old_tx_settings[0])
+                                         : sizeof(new_tx_settings) / sizeof(new_tx_settings[0]);
+    const register_setting_t *fifo_settings = legacy_protocol ? old_fifo_settings : new_fifo_settings;
+    const size_t fifo_settings_count = legacy_protocol
+                                           ? sizeof(old_fifo_settings) / sizeof(old_fifo_settings[0])
+                                           : sizeof(new_fifo_settings) / sizeof(new_fifo_settings[0]);
 
     if (frame_length == 0 || frame_length > UINT8_MAX)
     {
@@ -547,7 +745,7 @@ static esp_err_t prepare_transmit(size_t frame_length)
     }
     if (err == ESP_OK)
     {
-        err = write_settings(tx_settings, sizeof(tx_settings) / sizeof(tx_settings[0]));
+        err = write_settings(tx_settings, tx_settings_count);
     }
     if (err == ESP_OK)
     {
@@ -563,7 +761,7 @@ static esp_err_t prepare_transmit(size_t frame_length)
     }
     if (err == ESP_OK)
     {
-        err = write_settings(fifo_settings, sizeof(fifo_settings) / sizeof(fifo_settings[0]));
+        err = write_settings(fifo_settings, fifo_settings_count);
     }
     if (err == ESP_OK)
     {
@@ -725,7 +923,7 @@ static esp_err_t send_command(const uint8_t *command, size_t command_length, boo
 
     for (unsigned int attempt = 0; attempt < ITHO_SEND_RETRIES; attempt++)
     {
-        err = prepare_transmit(frame_length);
+        err = prepare_transmit(frame_length, false);
         if (err == ESP_OK)
         {
             err = transmit_frame(frame, frame_length);
@@ -747,6 +945,63 @@ static esp_err_t send_command(const uint8_t *command, size_t command_length, boo
         }
     }
 
+    return ESP_OK;
+}
+
+static uint8_t legacy_previous_code(uint16_t command)
+{
+    if (command == ITHO_LEGACY_CMD_JOIN)
+    {
+        return 77;
+    }
+    if (command == ITHO_LEGACY_CMD_LEAVE)
+    {
+        return 82;
+    }
+    return 85;
+}
+
+static esp_err_t send_legacy_command(uint16_t command)
+{
+    const uint32_t remote_identity = ((uint32_t)s_remote_id[0] << 16) |
+                                     ((uint32_t)s_remote_id[1] << 8) |
+                                     s_remote_id[2];
+    const uint16_t legacy_id = (uint16_t)((remote_identity ^ (remote_identity >> 15)) & 0x7FFFU);
+    uint8_t first_frame[ITHO_LEGACY_FRAME_LENGTH];
+    uint8_t repeated_frame[ITHO_LEGACY_FRAME_LENGTH];
+    const uint8_t next_previous = legacy_previous_code(command);
+    build_legacy_frame(legacy_id, command, s_legacy_previous_frame, first_frame);
+    build_legacy_frame(legacy_id, command, next_previous, repeated_frame);
+
+    for (unsigned int repeat = 0; repeat < ITHO_LEGACY_REPEAT_COUNT; repeat++)
+    {
+        const uint8_t *frame = repeat == 0 ? first_frame : repeated_frame;
+        esp_err_t err = prepare_transmit(ITHO_LEGACY_FRAME_LENGTH, true);
+        if (err == ESP_OK)
+        {
+            err = transmit_frame(frame, ITHO_LEGACY_FRAME_LENGTH);
+        }
+
+        esp_err_t finish_err = finish_transmit();
+        if (err == ESP_OK)
+        {
+            err = finish_err;
+        }
+        if (err != ESP_OK)
+        {
+            ESP_LOGE(TAG, "Legacy Itho RF transmission repeat %u/%u failed: %s",
+                     repeat + 1, ITHO_LEGACY_REPEAT_COUNT, esp_err_to_name(err));
+            return err;
+        }
+        if (repeat + 1 < ITHO_LEGACY_REPEAT_COUNT)
+        {
+            vTaskDelay(pdMS_TO_TICKS(55));
+        }
+    }
+
+    s_legacy_previous_frame = next_previous;
+    ESP_LOGI(TAG, "Sent legacy Itho RF command 0x%04X using 15-bit remote ID 0x%04X",
+             command, legacy_id);
     return ESP_OK;
 }
 
@@ -1127,18 +1382,10 @@ static bool is_duplicate_received_message(const uint8_t *decoded, const received
     return false;
 }
 
-static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_t rssi, uint8_t lqi)
+static void log_decoded_message(const uint8_t *decoded, size_t decoded_length, uint8_t rssi, uint8_t lqi)
 {
-    uint8_t decoded[ITHO_DECODED_CAPACITY];
-    size_t decoded_length = 0;
-    esp_err_t err = decode_received_frame(frame, frame_length, decoded,
-                                          sizeof(decoded), &decoded_length);
-    if (err != ESP_OK || decoded_length < 5)
+    if (decoded_length < 5)
     {
-        char raw_hex[97];
-        size_t shown_length = frame_length < 32 ? frame_length : 32;
-        format_hex(frame, shown_length, raw_hex, sizeof(raw_hex));
-        ESP_LOGD(TAG, "Ignoring undecodable RF frame (RSSI=0x%02X LQI=0x%02X len=%u): %s", rssi, lqi, (unsigned int)frame_length, raw_hex);
         return;
     }
 
@@ -1148,7 +1395,16 @@ static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_
         char decoded_hex[97];
         size_t shown_length = decoded_length < 32 ? decoded_length : 32;
         format_hex(decoded, shown_length, decoded_hex, sizeof(decoded_hex));
-        ESP_LOGD(TAG, "Ignoring undecoded Itho frame (RSSI=0x%02X LQI=0x%02X): %s", rssi, lqi, decoded_hex);
+        ESP_LOGD(TAG, "Ignoring undecoded Itho frame (RSSI=0x%02X LQI=0x%02X): %s",
+                 rssi, lqi, decoded_hex);
+        return;
+    }
+
+    if (!message.checksum_valid)
+    {
+        ESP_LOGD(TAG, "Ignoring Itho frame with bad checksum: opcode=0x%04X "
+                      "RSSI=0x%02X LQI=0x%02X",
+                 message.opcode, rssi, lqi);
         return;
     }
 
@@ -1161,14 +1417,6 @@ static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_
     if (shown_payload_length == 0)
     {
         memcpy(payload_hex, "-", 2);
-    }
-
-    if (!message.checksum_valid)
-    {
-        ESP_LOGD(TAG, "Ignoring Itho frame with bad checksum: opcode=0x%04X "
-                      "RSSI=0x%02X LQI=0x%02X",
-                 message.opcode, rssi, lqi);
-        return;
     }
 
     confirm_virtual_remote_join(&message);
@@ -1185,23 +1433,112 @@ static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_
              payload_hex, duplicate ? "yes" : "no", rssi, lqi);
 }
 
+static void log_received_frame(const uint8_t *frame, size_t frame_length, uint8_t rssi, uint8_t lqi)
+{
+    uint8_t decoded[ITHO_DECODED_CAPACITY];
+    size_t decoded_length = 0;
+    esp_err_t err = decode_received_frame(frame, frame_length, decoded,
+                                          sizeof(decoded), &decoded_length);
+    if (err != ESP_OK || decoded_length < 5)
+    {
+        char raw_hex[97];
+        size_t shown_length = frame_length < 32 ? frame_length : 32;
+        format_hex(frame, shown_length, raw_hex, sizeof(raw_hex));
+        ESP_LOGD(TAG, "Ignoring undecodable RF frame (RSSI=0x%02X LQI=0x%02X len=%u): %s", rssi, lqi, (unsigned int)frame_length, raw_hex);
+        return;
+    }
+
+    log_decoded_message(decoded, decoded_length, rssi, lqi);
+}
+
+static void log_oversized_capture_details(const uint8_t *frame, size_t frame_length, uint8_t rssi, uint8_t lqi)
+{
+    uint8_t decoded[ITHO_DECODED_CAPACITY];
+    size_t decoded_length = 0;
+    esp_err_t err = decode_received_frame(frame, frame_length, decoded,
+                                          sizeof(decoded), &decoded_length);
+    if (err != ESP_OK)
+    {
+        ESP_LOGW(TAG, "Could not decode oversized RF capture (len=%u): %s",
+                 (unsigned int)frame_length, esp_err_to_name(err));
+        return;
+    }
+
+    size_t messages_found = 0;
+    for (size_t offset = 0; offset + 5 <= decoded_length; offset++)
+    {
+        received_itho_message_t message;
+        if (!parse_received_message(&decoded[offset], decoded_length - offset, &message) ||
+            !message.checksum_valid)
+        {
+            continue;
+        }
+
+        log_decoded_message(&decoded[offset], decoded_length - offset, rssi, lqi);
+        messages_found++;
+    }
+
+    if (messages_found > 0)
+    {
+        ESP_LOGW(TAG, "Scanned oversized RF capture and processed %u checksum-valid message candidate(s) "
+                      "(captured=%u decoded=%u)",
+                 (unsigned int)messages_found, (unsigned int)frame_length, (unsigned int)decoded_length);
+        return;
+    }
+
+    received_itho_message_t message;
+    if (parse_received_message(decoded, decoded_length, &message))
+    {
+        static const char *message_type[] = {"RQ", "I", "W", "RP"};
+        ESP_LOGW(TAG, "Oversized RF capture has a complete message with invalid checksum: "
+                      "type=%s id0=%06lX id1=%06lX id2=%06lX opcode=0x%04X "
+                      "(captured=%u decoded=%u)",
+                 message_type[(message.header >> 4) & 0x03],
+                 (unsigned long)message.device_id0, (unsigned long)message.device_id1,
+                 (unsigned long)message.device_id2, message.opcode,
+                 (unsigned int)frame_length, (unsigned int)decoded_length);
+        return;
+    }
+
+    char decoded_hex[97];
+    size_t shown_length = decoded_length < 32 ? decoded_length : 32;
+    format_hex(decoded, shown_length, decoded_hex, sizeof(decoded_hex));
+    ESP_LOGW(TAG,
+             "Oversized RF capture has no complete Itho message "
+             "(captured=%u decoded=%u first decoded bytes: %s)",
+             (unsigned int)frame_length, (unsigned int)decoded_length, decoded_hex);
+}
+
 esp_err_t itho_remote_receive_packet(void)
 {
     uint8_t frame[ITHO_FRAME_CAPACITY];
     size_t frame_length = 0;
     esp_err_t err = read_received_frame(frame, sizeof(frame), &frame_length);
-    if (err == ESP_OK && frame_length > 0)
+    if ((err == ESP_OK || err == ESP_ERR_INVALID_SIZE) && frame_length > 0)
     {
         uint8_t rssi = 0;
         uint8_t lqi = 0;
-        err = cc1101_read_status_register(CC1101_STATUS_RSSI, &rssi);
-        if (err == ESP_OK)
+        esp_err_t status_err = cc1101_read_status_register(CC1101_STATUS_RSSI, &rssi);
+        if (status_err == ESP_OK)
         {
-            err = cc1101_read_status_register(CC1101_STATUS_LQI, &lqi);
+            status_err = cc1101_read_status_register(CC1101_STATUS_LQI, &lqi);
+        }
+        if (status_err != ESP_OK)
+        {
+            ESP_LOGW(TAG, "Could not read RF signal status before rearming receiver: %s",
+                     esp_err_to_name(status_err));
+            if (err == ESP_OK)
+            {
+                err = status_err;
+            }
         }
         if (err == ESP_OK)
         {
             log_received_frame(frame, frame_length, rssi, lqi);
+        }
+        else if (err == ESP_ERR_INVALID_SIZE)
+        {
+            log_oversized_capture_details(frame, frame_length, rssi, lqi);
         }
     }
 
@@ -1215,7 +1552,8 @@ esp_err_t itho_remote_receive_packet(void)
         char raw_hex[73];
         size_t shown_length = frame_length < 24 ? frame_length : 24;
         format_hex(frame, shown_length, raw_hex, sizeof(raw_hex));
-        ESP_LOGW(TAG, "Discarded RF capture exceeding %u-byte buffer (captured=%u, first bytes: %s)",
+        ESP_LOGW(TAG, "RF capture exceeded %u-byte buffer; discarded remaining data "
+                      "(captured=%u, first bytes: %s)",
                  (unsigned int)ITHO_FRAME_CAPACITY, (unsigned int)frame_length, raw_hex);
         return ESP_OK;
     }
@@ -1242,6 +1580,17 @@ esp_err_t itho_remote_check_receive(void)
 
 esp_err_t itho_remote_send_join(void)
 {
+    if (itho_remote_get_protocol() == ITHO_RF_PROTOCOL_OLD)
+    {
+        ESP_LOGI(TAG, "Sending legacy one-way join command from remote ID %02X:%02X:%02X",
+                 s_remote_id[0], s_remote_id[1], s_remote_id[2]);
+        esp_err_t err = send_legacy_command(ITHO_LEGACY_CMD_JOIN);
+        set_join_status(err == ESP_OK ? ITHO_REMOTE_JOIN_STATUS_OLD_PROTOCOL_SENT
+                                      : ITHO_REMOTE_JOIN_STATUS_UNCONFIRMED,
+                        0);
+        return err;
+    }
+
     set_join_status(ITHO_REMOTE_JOIN_STATUS_PENDING,
                     esp_timer_get_time() + ITHO_JOIN_TIMEOUT_US);
     ESP_LOGI(TAG, "Sending RFTCVE join request from remote ID %02X:%02X:%02X",
@@ -1256,7 +1605,9 @@ esp_err_t itho_remote_send_join(void)
 
 esp_err_t itho_remote_send_leave(void)
 {
-    esp_err_t err = send_command(s_leave_command, sizeof(s_leave_command), false);
+    esp_err_t err = itho_remote_get_protocol() == ITHO_RF_PROTOCOL_OLD
+                        ? send_legacy_command(ITHO_LEGACY_CMD_LEAVE)
+                        : send_command(s_leave_command, sizeof(s_leave_command), false);
     if (err == ESP_OK)
     {
         set_join_status(ITHO_REMOTE_JOIN_STATUS_LEAVE_UNCONFIRMED, 0);
@@ -1266,6 +1617,22 @@ esp_err_t itho_remote_send_leave(void)
 
 esp_err_t itho_remote_send_speed(uint8_t speed)
 {
+    if (itho_remote_get_protocol() == ITHO_RF_PROTOCOL_OLD)
+    {
+        switch (speed)
+        {
+        case FANSPEED_LOW:
+            return send_legacy_command(ITHO_LEGACY_CMD_LOW);
+        case FANSPEED_MEDIUM:
+            return send_legacy_command(ITHO_LEGACY_CMD_MEDIUM);
+        case FANSPEED_HIGH:
+            return send_legacy_command(ITHO_LEGACY_CMD_HIGH);
+        default:
+            ESP_LOGE(TAG, "Unsupported legacy Itho RF speed value: %u", speed);
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+
     switch (speed)
     {
     case FANSPEED_LOW:

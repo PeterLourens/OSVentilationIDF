@@ -43,6 +43,14 @@
                 <p id="rf_status" role="status" aria-live="polite">Connecting to WebSocket...</p>
 
                 <h2 class="content-subhead">Virtual remote</h2>
+                <div class="pure-form pure-form-stacked">
+                    <label for="rf_protocol">Communication protocol</label>
+                    <select id="rf_protocol" name="rf_protocol">
+                        <option value="new">New (RFTCVE / RAMSES)</option>
+                        <option value="old">Old (pre-RAMSES / CVE ECO 2)</option>
+                    </select>
+                </div>
+                <p id="rf_protocol_help">Old protocol is one-way and requires an RF module in the fan; join cannot be confirmed.</p>
                 <div class="rf-controls">
                     <button id="rf_join" class="pure-button pure-button-primary">Join</button>
                     <button id="rf_leave" class="pure-button">Leave</button>

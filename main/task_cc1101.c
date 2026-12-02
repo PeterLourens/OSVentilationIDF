@@ -23,8 +23,8 @@
 
 static const char *TAG = "task_cc1101";
 static StaticTask_t cc1101_tcb;
-EXT_RAM_BSS_ATTR static StackType_t cc1101_stack[4096];
-static const size_t cc1101_stack_size = 4096;
+EXT_RAM_BSS_ATTR static StackType_t cc1101_stack[8192];
+static const size_t cc1101_stack_size = 8192;
 static QueueHandle_t s_request_queue;
 static TaskHandle_t s_task;
 

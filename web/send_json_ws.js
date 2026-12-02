@@ -30,6 +30,7 @@
     let websocket = null;
     let pollIntervalId = null;
     let buttonsWired = false;
+    let rfProtocolWired = false;
     let rfLogStreaming = false;
     let rfLogPartialLine = '';
     let rfJoinStatusPollIntervalId = null;
@@ -178,6 +179,22 @@
         buttonsWired = true;
     }
 
+    function wireRfProtocolSelector() {
+        if (rfProtocolWired) return;
+        const selector = document.getElementById('rf_protocol');
+        if (!selector) return;
+
+        selector.addEventListener('change', () => {
+            if (!websocket || websocket.readyState !== WebSocket.OPEN) {
+                setRfStatus('Protocol change not saved: WebSocket is disconnected.', true);
+                requestRfProtocolStatus();
+                return;
+            }
+            websocket.send(selector.value === 'old' ? 'rf_protocol_old' : 'rf_protocol_new');
+        });
+        rfProtocolWired = true;
+    }
+
     function onOpen() {
         logInfo('WS open', GATEWAY);
         setRfStatus(rfLogStreaming
@@ -185,8 +202,10 @@
             : 'WebSocket connected. Start the stream to view CC1101 logs.');
 
         wireSimpleButtons(); // safe: will only attach once
+        wireRfProtocolSelector();
         if (rfLogStreaming) websocket.send('rf_debug_start');
         requestRfJoinStatus();
+        requestRfProtocolStatus();
         if (!rfJoinStatusRefreshIntervalId) {
             rfJoinStatusRefreshIntervalId = setInterval(() => {
                 if (!document.hidden) requestRfJoinStatus();
@@ -329,9 +348,24 @@
             const action = obj.action || 'RF command';
             const message = obj.message || (obj.accepted ? 'queued' : 'failed');
             setRfStatus(action + ': ' + message, !obj.accepted);
+            if (action === 'protocol' && !obj.accepted) requestRfProtocolStatus();
             if (action === 'join' || action === 'leave') {
                 if (obj.accepted) startRfJoinStatusPolling(action);
                 else stopRfJoinStatusPolling();
+            }
+            return;
+        }
+
+        if (type === 'rf_protocol') {
+            const selector = document.getElementById('rf_protocol');
+            if (selector && (obj.protocol === 'old' || obj.protocol === 'new')) {
+                selector.value = obj.protocol;
+                const help = document.getElementById('rf_protocol_help');
+                if (help) {
+                    help.textContent = obj.protocol === 'old'
+                        ? 'Old protocol is one-way and requires an RF module in the fan; join cannot be confirmed.'
+                        : 'New protocol is bidirectional; supported fans can confirm a join.';
+                }
             }
             return;
         }
@@ -340,6 +374,7 @@
             setRfJoinStatus(obj.status);
             if (rfJoinStatusPollAction === 'join' &&
                 ((obj.status === 'joined' && rfJoinStatusSawPending) ||
+                    obj.status === 'old_protocol_sent' ||
                     obj.status === 'unconfirmed')) {
                 stopRfJoinStatusPolling();
             } else if (rfJoinStatusPollAction === 'leave' &&
@@ -464,6 +499,7 @@
             unknown: 'Unknown - not confirmed since this device started.',
             pending: 'Join request sent; waiting for fan confirmation.',
             joined: 'Joined - confirmed by the fan.',
+            old_protocol_sent: 'Old-protocol join sent; this one-way protocol cannot confirm pairing.',
             unconfirmed: 'Join not confirmed; no matching fan response was received.',
             leave_unconfirmed: 'Leave command sent; the fan does not confirm unpairing.'
         };
@@ -477,6 +513,13 @@
         const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
         if (pageName === 'rf_control' && websocket && websocket.readyState === WebSocket.OPEN) {
             websocket.send('rf_join_status');
+        }
+    }
+
+    function requestRfProtocolStatus() {
+        const pageName = (document.getElementById('page_name')?.textContent || '').trim().toLowerCase();
+        if (pageName === 'rf_control' && websocket && websocket.readyState === WebSocket.OPEN) {
+            websocket.send('rf_protocol_status');
         }
     }
 
