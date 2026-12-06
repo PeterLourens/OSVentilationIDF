@@ -16,6 +16,7 @@
 #include "esp_intr_alloc.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "globals.h"
 #include "hardware_caps.h"
 #include "itho_remote.h"
 #include "logging.h"
@@ -26,7 +27,6 @@ static StaticTask_t cc1101_tcb;
 EXT_RAM_BSS_ATTR static StackType_t cc1101_stack[8192];
 static const size_t cc1101_stack_size = 8192;
 static QueueHandle_t s_request_queue;
-static TaskHandle_t s_task;
 
 typedef enum
 {
@@ -47,9 +47,9 @@ static void IRAM_ATTR cc1101_rx_isr(void *arg)
 {
     (void)arg;
     BaseType_t higher_priority_task_woken = pdFALSE;
-    if (s_task != NULL)
+    if (task_cc1101 != NULL)
     {
-        xTaskNotifyFromISR(s_task, CC1101_NOTIFY_RECEIVE, eSetBits, &higher_priority_task_woken);
+        xTaskNotifyFromISR(task_cc1101, CC1101_NOTIFY_RECEIVE, eSetBits, &higher_priority_task_woken);
     }
     if (higher_priority_task_woken)
     {
@@ -113,11 +113,11 @@ static esp_err_t set_rx_interrupt(bool enabled)
 
     if (enabled && gpio_get_level(pin) != 0)
     {
-        if (s_task == NULL)
+        if (task_cc1101 == NULL)
         {
             return ESP_ERR_INVALID_STATE;
         }
-        if (xTaskNotify(s_task, CC1101_NOTIFY_RECEIVE, eSetBits) != pdPASS)
+        if (xTaskNotify(task_cc1101, CC1101_NOTIFY_RECEIVE, eSetBits) != pdPASS)
         {
             LOGE(TAG, "Failed to notify CC1101 task about pending receive data");
             return ESP_ERR_INVALID_STATE;
@@ -134,7 +134,7 @@ void start_task_cc1101(void)
         return;
     }
 
-    if (s_task != NULL)
+    if (task_cc1101 != NULL)
     {
         LOGW(TAG, "CC1101 task already running");
         return;
@@ -147,9 +147,9 @@ void start_task_cc1101(void)
         return;
     }
 
-    s_task = xTaskCreateStatic(task_cc1101_code, "cc1101", cc1101_stack_size, NULL, 5, cc1101_stack, &cc1101_tcb);
+    task_cc1101 = xTaskCreateStatic(task_cc1101_code, "cc1101", cc1101_stack_size, NULL, 5, cc1101_stack, &cc1101_tcb);
 
-    if (s_task == NULL)
+    if (task_cc1101 == NULL)
     {
         LOGE(TAG, "CC1101 task creation failed");
         vQueueDelete(s_request_queue);
@@ -162,7 +162,7 @@ void start_task_cc1101(void)
 
 static esp_err_t enqueue_request(const cc1101_request_t *request)
 {
-    if (s_request_queue == NULL || s_task == NULL)
+    if (s_request_queue == NULL || task_cc1101 == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -170,7 +170,7 @@ static esp_err_t enqueue_request(const cc1101_request_t *request)
     {
         return ESP_ERR_TIMEOUT;
     }
-    if (xTaskNotify(s_task, CC1101_NOTIFY_REQUEST, eSetBits) != pdPASS)
+    if (xTaskNotify(task_cc1101, CC1101_NOTIFY_REQUEST, eSetBits) != pdPASS)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -212,7 +212,7 @@ esp_err_t cc1101_task_request_speed(uint8_t speed)
 void task_cc1101_code(void *pvParameters)
 {
     (void)pvParameters;
-    s_task = xTaskGetCurrentTaskHandle();
+    task_cc1101 = xTaskGetCurrentTaskHandle();
 
     esp_err_t err;
     for (;;)

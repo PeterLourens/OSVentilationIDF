@@ -10,6 +10,7 @@
  */
 
 #include "sys_stats.h"
+#include "freertos/task.h"
 
 static const char *TAG = "sys_stats";
 
@@ -214,6 +215,8 @@ static void update_stack_watermarks(void)
     sm_actuals.stack_sys_stats = uxTaskGetStackHighWaterMark(task_sys_stats);
     sm_actuals.stack_syslog = uxTaskGetStackHighWaterMark(task_syslog);
     sm_actuals.stack_uart_sender = uxTaskGetStackHighWaterMark(task_uart_sender);
+    sm_actuals.stack_cc1101 = task_cc1101 ? uxTaskGetStackHighWaterMark(task_cc1101) : 0;
+    sm_actuals.stack_main = task_main ? uxTaskGetStackHighWaterMark(task_main) : 0;
 }
 
 static void update_wifi_stats(void)
