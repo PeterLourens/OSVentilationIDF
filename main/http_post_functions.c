@@ -704,7 +704,7 @@ cJSON *build_state_config_from_body_urlencoded(const char *body, size_t len, int
     if (!obj)
         return NULL;
 
-    char key[16];
+    char key[40];
     char key_new[32];
     char val[64];
     int fanspeed_code = 0;
@@ -728,6 +728,15 @@ cJSON *build_state_config_from_body_urlencoded(const char *body, size_t len, int
             fanspeed_code = 0;
     }
     cJSON_AddNumberToObject(obj, "fanspeed", fanspeed_code);
+
+    snprintf(key, sizeof(key), "s%d_speed_control_method", state_number);
+    int speed_control_method = SPEED_CONTROL_METHOD_CONFIGURED;
+    if (httpd_query_key_value(body, key, val, sizeof(val)) == ESP_OK &&
+        strcmp(val, "rf") == 0)
+    {
+        speed_control_method = SPEED_CONTROL_METHOD_ITHO_RF;
+    }
+    cJSON_AddNumberToObject(obj, "speed_control_method", speed_control_method);
 
     snprintf(key, sizeof(key), "s%d_name", state_number);
     if (httpd_query_key_value(body, key, val, sizeof(val)) == ESP_OK)

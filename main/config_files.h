@@ -143,8 +143,8 @@ bool parse_int_flexible(const cJSON *, int *);
  * @brief Parse a single JSON object into a statemachine configuration structure.
  *
  * This translates a JSON state object containing fields such as state_name,
- * fanspeed, start/end times, valve positions, and enable_state into the runtime
- * Statemachine_config_t representation.
+ * fanspeed, speed_control_method, start/end times, valve positions, and
+ * enable_state into the runtime Statemachine_config_t representation.
  * @param obj The JSON object to parse.
  * @param out Destination statemachine config.
  * @return true if the object was parsed successfully, false otherwise.

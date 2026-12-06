@@ -31,5 +31,6 @@
  * @param fanspeed Desired fanspeed: 0=error/unset, 1=low, 2=medium, 3=high.
  */
 void set_fanspeed(int fanspeed);
+void set_fanspeed_with_method(int fanspeed, speed_control_method_t method);
 
 #endif
