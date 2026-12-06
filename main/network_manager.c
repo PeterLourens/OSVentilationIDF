@@ -30,17 +30,17 @@ typedef struct
 static eth_watchdog_t s_eth_wd = {0};
 
 // Add to eth_watchdog_t
-//TickType_t last_successful_activity; // last time we saw a successful L2/L3 exchange
-//TickType_t last_gateway_probe;       // last time we probed gateway successfully
+// TickType_t last_successful_activity; // last time we saw a successful L2/L3 exchange
+// TickType_t last_gateway_probe;       // last time we probed gateway successfully
 
 // Forward declarations
 static void eth_watchdog_tick(void);
 static void eth_watchdog_force_restart(const char *reason);
 
 // Task handle and stack
-EXT_RAM_BSS_ATTR static StackType_t network_manager_stack[12288]; // stack buffer
+EXT_RAM_BSS_ATTR static StackType_t network_manager_stack[10240]; // stack buffer
 static StaticTask_t network_manager_tcb;
-static size_t network_manager_stack_size = 12288; // 12 KiB stack for heavy network recovery work
+static size_t network_manager_stack_size = 10240; // 10 KiB stack for heavy network recovery work
 
 // Event handler instances
 static esp_event_handler_instance_t wifi_evt_inst = NULL;
@@ -600,7 +600,7 @@ static void on_ip_event(void *arg, esp_event_base_t base, int32_t id, void *data
             if (wifi_netif && esp_netif_get_ip_info(wifi_netif, &ip_info) == ESP_OK)
             {
                 ESP_LOGI(TAG, "Network manager: Wi-Fi STA is up with IP %d.%d.%d.%d",
-                     IP2STR(&ip_info.ip));
+                         IP2STR(&ip_info.ip));
             }
             else
             {
@@ -736,8 +736,8 @@ static void on_mqtt_event(void *handler_args, esp_event_base_t base, int32_t eve
         }
 
         ESP_LOGE(TAG, "MQTT_EVENT_ERROR: esp_err=%s tls_err=%d",
-             esp_err_to_name(event->error_handle->esp_tls_last_esp_err),
-             event->error_handle->esp_tls_stack_err);
+                 esp_err_to_name(event->error_handle->esp_tls_last_esp_err),
+                 event->error_handle->esp_tls_stack_err);
         break;
     }
 

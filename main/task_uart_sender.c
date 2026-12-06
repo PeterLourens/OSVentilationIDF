@@ -487,7 +487,7 @@ void start_task_uart_sender(void)
     // Create TX worker task (pinned to core 0, low priority)
     if (task_uart_tx_sender == NULL)
     {
-        BaseType_t r = xTaskCreatePinnedToCore(uart_tx_task, "uart_tx_task", 8192, NULL, tskIDLE_PRIORITY + 1, &task_uart_tx_sender, 1);
+        BaseType_t r = xTaskCreatePinnedToCore(uart_tx_task, "uart_tx_task", 6144, NULL, tskIDLE_PRIORITY + 1, &task_uart_tx_sender, 1);
         if (r != pdPASS)
         {
             ESP_LOGE(TAG, "Failed to create uart_tx_task");
