@@ -38,6 +38,7 @@
     let rfJoinStatusPollAttempts = 0;
     let rfJoinStatusPollAction = null;
     let rfJoinStatusSawPending = false;
+    let rfControlAvailable = false;
 
     // Leader election (single-tab polling) using BroadcastChannel when available
     const bc = ('BroadcastChannel' in window) ? new BroadcastChannel('osv_stats_channel') : null;
@@ -197,6 +198,7 @@
 
     function onOpen() {
         logInfo('WS open', GATEWAY);
+        websocket.send('hardware_capabilities');
         setRfStatus(rfLogStreaming
             ? 'WebSocket reconnected; resuming CC1101 logs.'
             : 'WebSocket connected. Start the stream to view CC1101 logs.');
@@ -343,6 +345,11 @@
 
         // Route JSON messages using your existing handlers
         const type = obj.type || null;
+
+        if (type === 'hardware_capabilities') {
+            setRfControlAvailability(obj.rf_control_available);
+            return;
+        }
 
         if (type === 'rf_command') {
             const action = obj.action || 'RF command';
@@ -492,6 +499,28 @@
         if (!status) return;
         status.textContent = message;
         status.classList.toggle('rf-status-error', isError);
+    }
+
+    function setRfControlAvailability(available) {
+        rfControlAvailable = available === true;
+        document.querySelectorAll('.rf-control-option').forEach((option) => {
+            option.hidden = !rfControlAvailable;
+        });
+        document.querySelectorAll('a[href="/rfcontrol"]').forEach((link) => {
+            const menuItem = link.closest('li');
+            if (menuItem) menuItem.hidden = !rfControlAvailable;
+        });
+
+        if (!rfControlAvailable) {
+            const fanMode = document.getElementById('fan_control_mode');
+            if (fanMode && fanMode.value === 'Itho RF') {
+                fanMode.value = Array.from(fanMode.options)
+                    .find(option => !option.hidden && option.value !== 'Itho RF')?.value || '';
+            }
+            document.querySelectorAll('select[name$="_speed_control_method"]').forEach((select) => {
+                if (select.value === 'rf') select.value = 'fan';
+            });
+        }
     }
 
     function setRfJoinStatus(status) {
@@ -646,6 +675,7 @@
         const type = obj.type || '';
 
         if (type === 'statemachine_start') {
+            setRfControlAvailability(obj.rf_control_available);
             statemachineCache.totalStates = Number(obj.total_states || obj.total || 0) || 0;
             statemachineCache.received = {};
             statemachineCache.order = [];
@@ -751,6 +781,9 @@
                 }
             } else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.value = val;
             else el.textContent = val;
+        }
+        if (typeof payload.rf_control_available !== 'undefined') {
+            setRfControlAvailability(payload.rf_control_available);
         }
     }
 
@@ -946,5 +979,6 @@
 
     // Start WebSocket
     window.addEventListener('load', initWebSocket);
+    setRfControlAvailability(false);
 
 })();

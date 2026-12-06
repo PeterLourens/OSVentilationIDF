@@ -10,6 +10,7 @@
  */
 
 #include "http_send_ws_data.h"
+#include "hardware_caps.h"
 #include "statemachine_states.h"
 
 static const char *TAG = "http_send_ws_data";
@@ -311,6 +312,7 @@ void send_config_json_ws(httpd_req_t *req)
         LOGE(TAG, "send_config_json_ws: cJSON_CreateObject failed");
         return;
     }
+    cJSON_AddBoolToObject(root, "rf_control_available", hw.has_cc1101);
 
     // --- Network ---
     if (network_config_mutex && xSemaphoreTake(network_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
@@ -446,6 +448,7 @@ void send_statemachine_config_json_ws(httpd_req_t *req)
     }
     cJSON_AddStringToObject(start, "type", "statemachine_start");
     cJSON_AddNumberToObject(start, "total_states", MAX_STATE_CONFIG_FILES);
+    cJSON_AddBoolToObject(start, "rf_control_available", hw.has_cc1101);
     send_cjson_to_req_and_free(start, req);
 
     // 2) Send general settings as a small object
@@ -512,7 +515,10 @@ void send_statemachine_config_json_ws(httpd_req_t *req)
 
             cJSON_AddStringToObject(s, "s_fanspeed", fanspeed_val);
             cJSON_AddStringToObject(s, "s_speed_control_method",
-                                    statemachine_config[i].speed_control_method == SPEED_CONTROL_METHOD_ITHO_RF ? "rf" : "fan");
+                                    hw.has_cc1101 &&
+                                            statemachine_config[i].speed_control_method == SPEED_CONTROL_METHOD_ITHO_RF
+                                        ? "rf"
+                                        : "fan");
             cJSON_AddStringToObject(s, "s_name", statemachine_config[i].state_name);
             cJSON_AddNumberToObject(s, "s_st_h", statemachine_config[i].state_start_hour);
             cJSON_AddNumberToObject(s, "s_st_m", statemachine_config[i].state_start_minute);

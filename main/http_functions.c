@@ -13,6 +13,7 @@
  */
 
 #include "http_functions.h"
+#include "hardware_caps.h"
 #include "itho_remote.h"
 #include "task_cc1101.h"
 #include "task_uart_sender.h"
@@ -186,6 +187,11 @@ static esp_err_t webserial_get_handler(httpd_req_t *req)
 
 static esp_err_t rf_control_get_handler(httpd_req_t *req)
 {
+    if (!hw.has_cc1101)
+    {
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "RF control requires hardware revision 5");
+    }
+
     httpd_resp_set_type(req, "text/html");
     size_t len = rf_control_html_end - rf_control_html_start;
     net_mgr_notify_eth_activity();
@@ -214,6 +220,33 @@ static esp_err_t send_rf_result(httpd_req_t *req, const char *action,
     if (err != ESP_OK)
     {
         LOGW(TAG, "Failed to send RF command response: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+static esp_err_t send_hardware_capabilities(httpd_req_t *req)
+{
+    const char *available = hw.has_cc1101 ? "true" : "false";
+    char response[96];
+    int response_length = snprintf(response, sizeof(response),
+                                   "{\"type\":\"hardware_capabilities\","
+                                   "\"rf_control_available\":%s}",
+                                   available);
+    if (response_length < 0 || (size_t)response_length >= sizeof(response))
+    {
+        LOGE(TAG, "Failed to format hardware capabilities response");
+        return ESP_FAIL;
+    }
+
+    httpd_ws_frame_t frame = {
+        .type = HTTPD_WS_TYPE_TEXT,
+        .payload = (uint8_t *)response,
+        .len = (size_t)response_length,
+    };
+    esp_err_t err = httpd_ws_send_frame(req, &frame);
+    if (err != ESP_OK)
+    {
+        LOGW(TAG, "Failed to send hardware capabilities: %s", esp_err_to_name(err));
     }
     return err;
 }
@@ -377,6 +410,20 @@ static esp_err_t websocket_handler(httpd_req_t *req)
             LOGW(TAG, "httpd_ws_recv_frame failed with %d", ret);
             free(buf);
             return ret;
+        }
+
+        if (strcmp((char *)ws_pkt.payload, "hardware_capabilities") == 0)
+        {
+            send_hardware_capabilities(req);
+            free(buf);
+            return ESP_OK;
+        }
+
+        if (!hw.has_cc1101 && strncmp((char *)ws_pkt.payload, "rf_", 3) == 0)
+        {
+            send_rf_result(req, "RF control", false, "requires hardware revision 5");
+            free(buf);
+            return ESP_OK;
         }
 
         if (strcmp((char *)ws_pkt.payload, "Start") == 0)
@@ -840,6 +887,18 @@ static esp_err_t fan_config_post_handler(httpd_req_t *req)
     }
     buf[len] = '\0';
 
+    char mode[64] = "";
+    if (httpd_query_key_value(buf, "fan_control_mode", mode, sizeof(mode)) == ESP_OK)
+    {
+        url_decode_inplace(mode);
+        if (strcmp(mode, "Itho RF") == 0 && !hw.has_cc1101)
+        {
+            free(buf);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                       "Itho RF requires hardware revision 5");
+        }
+    }
+
     cJSON *arr = build_fan_config_from_body_urlencoded(buf, len);
     free(buf);
     if (!arr)
@@ -1198,6 +1257,18 @@ static esp_err_t state_config_post_handler(httpd_req_t *req)
         rec += (size_t)r;
     }
     buf[len] = '\0';
+
+    char method_key[40];
+    char method_value[16] = "";
+    snprintf(method_key, sizeof(method_key), "s%d_speed_control_method", state_number);
+    if (!hw.has_cc1101 &&
+        httpd_query_key_value(buf, method_key, method_value, sizeof(method_value)) == ESP_OK &&
+        strcmp(method_value, "rf") == 0)
+    {
+        free(buf);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "Itho RF requires hardware revision 5");
+    }
 
     cJSON *arr = build_state_config_from_body_urlencoded(buf, len, state_number);
     free(buf);

@@ -10,6 +10,7 @@
  */
 
 #include "http_post_functions.h"
+#include "hardware_caps.h"
 
 /**
  * @brief Build a bus sensor configuration JSON object from an URL-encoded POST body.
@@ -378,7 +379,8 @@ cJSON *build_fan_config_from_body_urlencoded(const char *body, size_t len)
     if (httpd_query_key_value(body, key, val, sizeof(val)) == ESP_OK)
     {
         url_decode_inplace(val);
-        if (strcmp(val, "MQTT subscribe") == 0 || strcmp(val, "HTTP API") == 0)
+        if (strcmp(val, "MQTT subscribe") == 0 || strcmp(val, "HTTP API") == 0 ||
+            (hw.has_cc1101 && strcmp(val, "Itho RF") == 0))
             mode = val;
     }
     cJSON_AddStringToObject(obj, key, mode);
@@ -732,6 +734,7 @@ cJSON *build_state_config_from_body_urlencoded(const char *body, size_t len, int
     snprintf(key, sizeof(key), "s%d_speed_control_method", state_number);
     int speed_control_method = SPEED_CONTROL_METHOD_CONFIGURED;
     if (httpd_query_key_value(body, key, val, sizeof(val)) == ESP_OK &&
+        hw.has_cc1101 &&
         strcmp(val, "rf") == 0)
     {
         speed_control_method = SPEED_CONTROL_METHOD_ITHO_RF;
