@@ -84,6 +84,11 @@ esp_err_t mqtt_start(const MQTT_config_t *cfg);
 void mqtt_publish_sensor_values(void);
 
 /**
+ * @brief Publish configured sensor and location associations over MQTT.
+ */
+void mqtt_publish_locations(void);
+
+/**
  * @brief Publish current valve positions over MQTT.
  */
 void mqtt_publish_valve_positions(void);

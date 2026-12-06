@@ -10,8 +10,17 @@
  */
 
 #include "mqtt.h"
+#include "cJSON.h"
+
+#include <math.h>
+#include <stdlib.h>
 
 static const char *TAG = "mqtt";
+
+#define MQTT_LOCATIONS_NAMESPACE "mqttlocs"
+#define MQTT_LOCATIONS_MANIFEST_KEY "topics"
+#define MQTT_LOCATIONS_MANIFEST_MAX_SIZE 4096
+#define MQTT_LOCATION_SEGMENT_SIZE (LARGE_CONFIG_ITEM * 3 + 1)
 
 static esp_mqtt_client_handle_t s_mqtt_client = NULL;
 static bool s_mqtt_started = false;
@@ -913,6 +922,519 @@ void mqtt_publish_sensor_values(void)
 									base);
 		}
 	}
+}
+
+static cJSON *mqtt_find_or_create_location(cJSON *locations, const char *name)
+{
+	cJSON *location = NULL;
+	cJSON_ArrayForEach(location, locations)
+	{
+		const cJSON *existing_name = cJSON_GetObjectItemCaseSensitive(location, "location");
+		if (cJSON_IsString(existing_name) && strcmp(existing_name->valuestring, name) == 0)
+			return location;
+	}
+
+	location = cJSON_CreateObject();
+	cJSON *sensors = cJSON_CreateArray();
+	if (!location || !sensors)
+	{
+		cJSON_Delete(location);
+		cJSON_Delete(sensors);
+		return NULL;
+	}
+
+	if (!cJSON_AddStringToObject(location, "location", name) ||
+		!cJSON_AddItemToObject(location, "sensors", sensors))
+	{
+		cJSON_Delete(location);
+		cJSON_Delete(sensors);
+		return NULL;
+	}
+
+	if (!cJSON_AddItemToArray(locations, location))
+	{
+		cJSON_Delete(location);
+		return NULL;
+	}
+
+	return location;
+}
+
+static int mqtt_valve_index(const char *valve_name)
+{
+	if (!valve_name || strncmp(valve_name, "valve", 5) != 0 || valve_name[5] == '\0')
+		return -1;
+
+	char *end = NULL;
+	long index = strtol(valve_name + 5, &end, 10);
+	if (end == valve_name + 5 || *end != '\0' || index < 0 || index >= MAX_VALVE_COUNT)
+		return -1;
+
+	return (int)index;
+}
+
+static double mqtt_round_location_value(float value)
+{
+	return round((double)value * 100.0) / 100.0;
+}
+
+static bool mqtt_add_location_sensor(cJSON *location, const bus_sensor_t *config,
+									 int bus, int slot,
+									 const float averages[DATA_FIELDS],
+									 const int valve_positions[MAX_VALVE_COUNT])
+{
+	cJSON *sensors = cJSON_GetObjectItemCaseSensitive(location, "sensors");
+	if (!cJSON_IsArray(sensors))
+		return false;
+
+	char sensor_id[32];
+	snprintf(sensor_id, sizeof(sensor_id), "bus%d_slot%d", bus, slot);
+
+	int valve_index = mqtt_valve_index(config->valve);
+	int valve_position = valve_index >= 0 ? valve_positions[valve_index] : 0;
+	if (valve_position < 0)
+		valve_position = 0;
+	else if (valve_position > 24)
+		valve_position = 24;
+
+	cJSON *sensor = cJSON_CreateObject();
+	cJSON *valve = cJSON_CreateObject();
+	if (!sensor || !valve)
+	{
+		cJSON_Delete(sensor);
+		cJSON_Delete(valve);
+		return false;
+	}
+
+	if (!cJSON_AddStringToObject(sensor, "id", sensor_id) ||
+		!cJSON_AddStringToObject(sensor, "type", config->type) ||
+		!cJSON_AddNumberToObject(sensor, "temperature", mqtt_round_location_value(averages[IDX_TEMP])) ||
+		!cJSON_AddNumberToObject(sensor, "humidity", mqtt_round_location_value(averages[IDX_HUMIDITY])) ||
+		!cJSON_AddNumberToObject(sensor, "co2", mqtt_round_location_value(averages[IDX_CO2])) ||
+		!cJSON_AddStringToObject(valve, "id", config->valve) ||
+		!cJSON_AddNumberToObject(valve, "position", valve_position))
+	{
+		cJSON_Delete(sensor);
+		cJSON_Delete(valve);
+		return false;
+	}
+
+	if (!cJSON_AddItemToObject(sensor, "valve", valve))
+	{
+		cJSON_Delete(sensor);
+		cJSON_Delete(valve);
+		return false;
+	}
+
+	if (!cJSON_AddItemToArray(sensors, sensor))
+	{
+		cJSON_Delete(sensor);
+		return false;
+	}
+
+	return true;
+}
+
+static bool mqtt_encode_location_segment(char *segment, size_t segment_size,
+										 const char *location)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	size_t used = 0;
+
+	for (const unsigned char *p = (const unsigned char *)location; *p; ++p)
+	{
+		unsigned char c = *p;
+		bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+					(c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+		size_t needed = safe ? 1 : 3;
+		if (used + needed >= segment_size)
+			return false;
+
+		if (safe)
+		{
+			segment[used++] = (char)c;
+		}
+		else
+		{
+			segment[used++] = '%';
+			segment[used++] = hex[c >> 4];
+			segment[used++] = hex[c & 0x0F];
+		}
+	}
+
+	if (used == 0)
+	{
+		const char *unassigned = "unassigned";
+		if (segment_size <= strlen(unassigned))
+			return false;
+		memcpy(segment, unassigned, strlen(unassigned));
+		used = strlen(unassigned);
+	}
+	segment[used] = '\0';
+
+	return true;
+}
+
+static bool mqtt_format_location_topic(char *topic, size_t topic_size,
+									   const char *base, const char *segment)
+{
+	int length = snprintf(topic, topic_size, "%s/location/%s", base, segment);
+	return length >= 0 && (size_t)length < topic_size;
+}
+
+static bool mqtt_publish_retained_location(const char *topic, const char *payload)
+{
+	int message_id = mqtt_publish_safe(topic, payload, 0, 1, 1);
+	if (message_id < 0)
+	{
+		LOGW(TAG, "Failed to publish retained location topic %s", topic);
+		return false;
+	}
+
+	net_mgr_notify_eth_activity();
+	return true;
+}
+
+static cJSON *mqtt_load_location_topic_manifest(nvs_handle_t nvs)
+{
+	size_t manifest_size = 0;
+	esp_err_t err = nvs_get_str(nvs, MQTT_LOCATIONS_MANIFEST_KEY, NULL, &manifest_size);
+	if (err == ESP_ERR_NVS_NOT_FOUND)
+	{
+		cJSON *empty_manifest = cJSON_CreateObject();
+		if (!empty_manifest)
+		{
+			LOGE(TAG, "mqtt_publish_locations: failed to create empty topic manifest");
+			return NULL;
+		}
+
+		cJSON *locations = cJSON_CreateArray();
+		if (!locations ||
+			!cJSON_AddStringToObject(empty_manifest, "base", "") ||
+			!cJSON_AddItemToObject(empty_manifest, "locations", locations))
+		{
+			cJSON_Delete(empty_manifest);
+			cJSON_Delete(locations);
+			LOGE(TAG, "mqtt_publish_locations: failed to initialize empty topic manifest");
+			return NULL;
+		}
+		return empty_manifest;
+	}
+	if (err != ESP_OK || manifest_size == 0 ||
+		manifest_size > MQTT_LOCATIONS_MANIFEST_MAX_SIZE)
+	{
+		LOGE(TAG, "mqtt_publish_locations: invalid topic manifest size/read (err=%s size=%zu)",
+			 esp_err_to_name(err), manifest_size);
+		return NULL;
+	}
+
+	char *manifest_text = heap_caps_malloc(manifest_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+	if (!manifest_text)
+	{
+		LOGE(TAG, "mqtt_publish_locations: failed to allocate topic manifest buffer");
+		return NULL;
+	}
+
+	err = nvs_get_str(nvs, MQTT_LOCATIONS_MANIFEST_KEY, manifest_text, &manifest_size);
+	if (err != ESP_OK)
+	{
+		LOGE(TAG, "mqtt_publish_locations: failed to read topic manifest: %s",
+			 esp_err_to_name(err));
+		heap_caps_free(manifest_text);
+		return NULL;
+	}
+
+	cJSON *manifest = cJSON_Parse(manifest_text);
+	heap_caps_free(manifest_text);
+	if (!cJSON_IsObject(manifest))
+	{
+		LOGE(TAG, "mqtt_publish_locations: stored topic manifest is invalid");
+		cJSON_Delete(manifest);
+		return NULL;
+	}
+
+	const cJSON *base = cJSON_GetObjectItemCaseSensitive(manifest, "base");
+	const cJSON *locations = cJSON_GetObjectItemCaseSensitive(manifest, "locations");
+	if (!cJSON_IsString(base) || !cJSON_IsArray(locations))
+	{
+		LOGE(TAG, "mqtt_publish_locations: stored topic manifest is invalid");
+		cJSON_Delete(manifest);
+		return NULL;
+	}
+
+	const cJSON *segment = NULL;
+	cJSON_ArrayForEach(segment, locations)
+	{
+		if (!cJSON_IsString(segment))
+		{
+			LOGE(TAG, "mqtt_publish_locations: location manifest contains a non-string entry");
+			cJSON_Delete(manifest);
+			return NULL;
+		}
+	}
+
+	return manifest;
+}
+
+static bool mqtt_location_segment_is_active(const cJSON *locations, const char *segment)
+{
+	const cJSON *entry = NULL;
+	cJSON_ArrayForEach(entry, locations)
+	{
+		if (cJSON_IsString(entry) && strcmp(entry->valuestring, segment) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool mqtt_location_manifests_equal(const cJSON *previous,
+										  const char *base,
+										  const cJSON *locations)
+{
+	const cJSON *previous_base = cJSON_GetObjectItemCaseSensitive(previous, "base");
+	const cJSON *previous_locations = cJSON_GetObjectItemCaseSensitive(previous, "locations");
+	if (!cJSON_IsString(previous_base) || !cJSON_IsArray(previous_locations) ||
+		strcmp(previous_base->valuestring, base) != 0 ||
+		cJSON_GetArraySize(previous_locations) != cJSON_GetArraySize(locations))
+		return false;
+
+	for (int i = 0; i < cJSON_GetArraySize(locations); ++i)
+	{
+		const cJSON *previous_entry = cJSON_GetArrayItem(previous_locations, i);
+		const cJSON *current_entry = cJSON_GetArrayItem(locations, i);
+		if (!cJSON_IsString(previous_entry) || !cJSON_IsString(current_entry) ||
+			strcmp(previous_entry->valuestring, current_entry->valuestring) != 0)
+			return false;
+	}
+
+	return true;
+}
+
+void mqtt_publish_locations(void)
+{
+	MQTT_config_t cfg;
+	mqtt_get_config_snapshot(&cfg);
+
+	if (!mqtt_is_enabled(&cfg))
+		return;
+
+	if (!s_mqtt_client || !s_mqtt_connected)
+	{
+		LOGW(TAG, "MQTT not connected; skipping location publish");
+		return;
+	}
+
+	if (!sensors_queues_ready || sensor_avg_queue == NULL ||
+		sensor_avg_item_size != sizeof(float[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS]))
+	{
+		LOGW(TAG, "mqtt_publish_locations: sensor average queue is not ready");
+		return;
+	}
+
+	float averages[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
+	if (xQueuePeek(sensor_avg_queue, averages, pdMS_TO_TICKS(50)) != pdTRUE)
+	{
+		LOGW(TAG, "mqtt_publish_locations: failed to read average sensor values");
+		return;
+	}
+
+	if (!sensor_cfg_mutex || xSemaphoreTake(sensor_cfg_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+	{
+		LOGW(TAG, "mqtt_publish_locations: sensor config mutex unavailable");
+		return;
+	}
+
+	bus_sensor_t sensor_config[MAX_I2C_BUSES][CHANNELS_PER_BUS];
+	memcpy(sensor_config[0], bus0_sensor_settings, sizeof(bus0_sensor_settings));
+	memcpy(sensor_config[1], bus1_sensor_settings, sizeof(bus1_sensor_settings));
+	xSemaphoreGive(sensor_cfg_mutex);
+
+	if (!valve_control_data_mutex ||
+		xSemaphoreTake(valve_control_data_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+	{
+		LOGW(TAG, "mqtt_publish_locations: valve data mutex unavailable");
+		return;
+	}
+
+	int valve_positions[MAX_VALVE_COUNT];
+	memcpy(valve_positions, valvecontroldata.actual_valve_position, sizeof(valve_positions));
+	xSemaphoreGive(valve_control_data_mutex);
+
+	cJSON *locations = cJSON_CreateArray();
+	if (!locations)
+	{
+		LOGE(TAG, "mqtt_publish_locations: failed to allocate locations array");
+		return;
+	}
+
+	for (int bus = 0; bus < MAX_I2C_BUSES; ++bus)
+	{
+		for (int slot = 0; slot < CHANNELS_PER_BUS; ++slot)
+		{
+			const bus_sensor_t *config = &sensor_config[bus][slot];
+			if (config->type[0] == '\0' || strcmp(config->type, "None") == 0)
+				continue;
+
+			cJSON *location = mqtt_find_or_create_location(locations, config->location);
+			if (!location ||
+				!mqtt_add_location_sensor(location, config, bus, slot,
+										 averages[bus][slot], valve_positions))
+			{
+				LOGE(TAG, "mqtt_publish_locations: failed to build location data for bus%d slot%d",
+					 bus, slot);
+				cJSON_Delete(locations);
+				return;
+			}
+		}
+	}
+
+	char base[150] = {0};
+	normalize_base_topic(cfg.mqtt_base_topic, base, sizeof(base));
+	if (base[0] == '\0')
+	{
+		LOGW(TAG, "mqtt_publish_locations: MQTT base topic is empty");
+		cJSON_Delete(locations);
+		return;
+	}
+
+	nvs_handle_t nvs;
+	esp_err_t err = nvs_open(MQTT_LOCATIONS_NAMESPACE, NVS_READWRITE, &nvs);
+	if (err != ESP_OK)
+	{
+		LOGE(TAG, "mqtt_publish_locations: failed to open location manifest: %s",
+			 esp_err_to_name(err));
+		cJSON_Delete(locations);
+		return;
+	}
+
+	cJSON *previous_manifest = mqtt_load_location_topic_manifest(nvs);
+	cJSON *current_locations = cJSON_CreateArray();
+	if (!previous_manifest || !current_locations)
+	{
+		cJSON_Delete(previous_manifest);
+		cJSON_Delete(current_locations);
+		cJSON_Delete(locations);
+		nvs_close(nvs);
+		return;
+	}
+
+	const cJSON *previous_base = cJSON_GetObjectItemCaseSensitive(previous_manifest, "base");
+	const cJSON *previous_locations = cJSON_GetObjectItemCaseSensitive(previous_manifest, "locations");
+	bool publish_ok = true;
+	cJSON *location = NULL;
+	cJSON_ArrayForEach(location, locations)
+	{
+		const cJSON *location_name = cJSON_GetObjectItemCaseSensitive(location, "location");
+		if (!cJSON_IsString(location_name))
+		{
+			LOGE(TAG, "mqtt_publish_locations: location entry has no name");
+			publish_ok = false;
+			break;
+		}
+
+		char segment[MQTT_LOCATION_SEGMENT_SIZE];
+		char topic[XLARGE_CONFIG_ITEM] = {0};
+		if (!mqtt_encode_location_segment(segment, sizeof(segment), location_name->valuestring) ||
+			!mqtt_format_location_topic(topic, sizeof(topic), base, segment))
+		{
+			LOGE(TAG, "mqtt_publish_locations: failed to build topic for location '%s'",
+				 location_name->valuestring);
+			publish_ok = false;
+			break;
+		}
+
+		char *payload = cJSON_PrintUnformatted(location);
+		if (!payload)
+		{
+			LOGE(TAG, "mqtt_publish_locations: failed to serialize location '%s'",
+				 location_name->valuestring);
+			publish_ok = false;
+			break;
+		}
+
+		cJSON *location_entry = cJSON_CreateString(segment);
+		if (!location_entry || !cJSON_AddItemToArray(current_locations, location_entry))
+		{
+			cJSON_Delete(location_entry);
+			cJSON_free(payload);
+			LOGE(TAG, "mqtt_publish_locations: failed to record topic for location '%s'",
+				 location_name->valuestring);
+			publish_ok = false;
+			break;
+		}
+
+		if (!mqtt_publish_retained_location(topic, payload))
+			publish_ok = false;
+		cJSON_free(payload);
+		if (!publish_ok)
+			break;
+	}
+
+	if (publish_ok)
+	{
+		const cJSON *old_segment = NULL;
+		cJSON_ArrayForEach(old_segment, previous_locations)
+		{
+			if (strcmp(previous_base->valuestring, base) != 0 ||
+				!mqtt_location_segment_is_active(current_locations, old_segment->valuestring))
+			{
+				char old_topic[XLARGE_CONFIG_ITEM] = {0};
+				if (!mqtt_format_location_topic(old_topic, sizeof(old_topic),
+												previous_base->valuestring,
+												old_segment->valuestring) ||
+					!mqtt_publish_retained_location(old_topic, ""))
+				{
+					publish_ok = false;
+					break;
+				}
+			}
+		}
+	}
+
+	if (publish_ok &&
+		!mqtt_location_manifests_equal(previous_manifest, base, current_locations))
+	{
+		cJSON *new_manifest = cJSON_CreateObject();
+		if (!new_manifest ||
+			!cJSON_AddStringToObject(new_manifest, "base", base) ||
+			!cJSON_AddItemToObject(new_manifest, "locations", current_locations))
+		{
+			LOGE(TAG, "mqtt_publish_locations: failed to create updated topic manifest");
+			cJSON_Delete(new_manifest);
+			publish_ok = false;
+		}
+		else
+		{
+			current_locations = NULL;
+		}
+
+		char *manifest = publish_ok ? cJSON_PrintUnformatted(new_manifest) : NULL;
+		if (!manifest)
+		{
+			if (publish_ok)
+				LOGE(TAG, "mqtt_publish_locations: failed to serialize topic manifest");
+			publish_ok = false;
+		}
+		else
+		{
+			err = nvs_set_str(nvs, MQTT_LOCATIONS_MANIFEST_KEY, manifest);
+			if (err == ESP_OK)
+				err = nvs_commit(nvs);
+			if (err != ESP_OK)
+			{
+				LOGE(TAG, "mqtt_publish_locations: failed to save topic manifest: %s",
+					 esp_err_to_name(err));
+				publish_ok = false;
+			}
+			cJSON_free(manifest);
+		}
+		cJSON_Delete(new_manifest);
+	}
+
+	cJSON_Delete(current_locations);
+	cJSON_Delete(previous_manifest);
+	cJSON_Delete(locations);
+	nvs_close(nvs);
 }
 
 // Publish one valve position (reads NVS key "valveN")

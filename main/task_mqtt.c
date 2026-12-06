@@ -129,6 +129,7 @@ void task_mqtt_code(void *pvParameters)
         mqtt_publish_sensor_values();
         mqtt_publish_valve_positions();
         mqtt_publish_state_and_fanspeed();
+        mqtt_publish_locations();
 
         for (int i = 0; i < 200 && !mqtt_stop_requested; i++)
             vTaskDelay(pdMS_TO_TICKS(100));
