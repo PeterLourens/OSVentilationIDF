@@ -14,6 +14,7 @@
  */
 
 #include "config_files.h"
+#include "hardware_caps.h"
 
 static const char *TAG = "config";
 
@@ -1171,6 +1172,7 @@ bool parse_state_object(const cJSON *obj, Statemachine_config_t *out)
     (void)parse_int_flexible(cJSON_GetObjectItemCaseSensitive(obj, "fanspeed"), &out->fanspeed);
     int speed_control_method = SPEED_CONTROL_METHOD_CONFIGURED;
     if (parse_int_flexible(cJSON_GetObjectItemCaseSensitive(obj, "speed_control_method"), &speed_control_method) &&
+        hw.has_cc1101 &&
         speed_control_method == SPEED_CONTROL_METHOD_ITHO_RF)
     {
         out->speed_control_method = SPEED_CONTROL_METHOD_ITHO_RF;

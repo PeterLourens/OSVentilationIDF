@@ -13,6 +13,7 @@
  */
 
 #include "fancontrol.h"
+#include "hardware_caps.h"
 #include "task_cc1101.h"
 
 static const char *TAG = "Fan_control";
@@ -108,7 +109,7 @@ void set_fanspeed(int fanspeed)
     char fan_control_url_high_speed[XLARGE_CONFIG_ITEM];
     char fan_control_url_medium_speed[XLARGE_CONFIG_ITEM];
     char fan_control_url_low_speed[XLARGE_CONFIG_ITEM];
-    char fan_control_mode[MEDIUM_CONFIG_ITEM];
+    char fan_control_mode[MEDIUM_CONFIG_ITEM] = "";
     char fan_control_mqtt_topic[XLARGE_CONFIG_ITEM];
     char http_payload[XLARGE_CONFIG_ITEM] = "";
 
@@ -138,7 +139,12 @@ void set_fanspeed(int fanspeed)
 
     LOGD(TAG, "Fanspeed %s", fanspeed_to_str(cur_speed));
 
-    if (strcmp(fan_control_mode, "MQTT publish") == 0)
+    if (strcmp(fan_control_mode, "Itho RF") == 0)
+    {
+        set_fanspeed_with_method(cur_speed, SPEED_CONTROL_METHOD_ITHO_RF);
+        return;
+    }
+    else if (strcmp(fan_control_mode, "MQTT publish") == 0)
     {
         LOGD(TAG, "Using MQTT to set fan speed");
         // Not yet implemented: subscribe/publish to MQTT topic
@@ -197,6 +203,12 @@ void set_fanspeed_with_method(int fanspeed, speed_control_method_t method)
 {
     if (method == SPEED_CONTROL_METHOD_ITHO_RF)
     {
+        if (!hw.has_cc1101)
+        {
+            LOGE(TAG, "Itho RF fan control requires hardware revision 5");
+            return;
+        }
+
         if (fanspeed < FANSPEED_LOW || fanspeed > FANSPEED_HIGH)
         {
             LOGE(TAG, "Invalid fan speed %d for Itho RF control", fanspeed);

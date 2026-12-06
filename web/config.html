@@ -216,7 +216,7 @@
                     </fieldset>
                 </form>
 
-                <h4 class="content-subhead">Fan control settings, by MQTT subscribe or http request</h4>
+                <h4 class="content-subhead">Fan control settings</h4>
 
                 <form class="pure-form pure-form-stacked" method="POST" action="/fan_config">
                     <fieldset>
@@ -226,6 +226,7 @@
                                 <select id="fan_control_mode" name="fan_control_mode" class="pure-input-1-4">
                                     <option value="MQTT subscribe">MQTT subscribe</option>
                                     <option value="HTTP API">HTTP API</option>
+                                    <option value="Itho RF" class="rf-control-option" hidden>Itho RF</option>
                                 </select>
                             </div>
                             <div class="pure-u-1 pure-u-md-1-2">

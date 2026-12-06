@@ -25,8 +25,7 @@
 /**
  * @brief Set the target fan speed using the configured fan control method.
  *
- * The configured mode may be HTTP API or MQTT publish; the corresponding URL or
- * MQTT topic is read from the fan configuration.
+ * The configured mode may be HTTP API, MQTT, or Itho RF.
  *
  * @param fanspeed Desired fanspeed: 0=error/unset, 1=low, 2=medium, 3=high.
  */
