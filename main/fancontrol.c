@@ -13,6 +13,7 @@
  */
 
 #include "fancontrol.h"
+#include "task_cc1101.h"
 
 static const char *TAG = "Fan_control";
 
@@ -190,4 +191,25 @@ void set_fanspeed(int fanspeed)
     {
         LOGE(TAG, "No method to set fanspeed");
     }
+}
+
+void set_fanspeed_with_method(int fanspeed, speed_control_method_t method)
+{
+    if (method == SPEED_CONTROL_METHOD_ITHO_RF)
+    {
+        if (fanspeed < FANSPEED_LOW || fanspeed > FANSPEED_HIGH)
+        {
+            LOGE(TAG, "Invalid fan speed %d for Itho RF control", fanspeed);
+            return;
+        }
+
+        esp_err_t err = cc1101_task_request_speed((uint8_t)fanspeed);
+        if (err != ESP_OK)
+        {
+            LOGE(TAG, "Failed to queue Itho RF speed command: %s", esp_err_to_name(err));
+        }
+        return;
+    }
+
+    set_fanspeed(fanspeed);
 }

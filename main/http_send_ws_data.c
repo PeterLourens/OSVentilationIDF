@@ -511,6 +511,8 @@ void send_statemachine_config_json_ws(httpd_req_t *req)
                 snprintf(fanspeed_val, sizeof(fanspeed_val), "0");
 
             cJSON_AddStringToObject(s, "s_fanspeed", fanspeed_val);
+            cJSON_AddStringToObject(s, "s_speed_control_method",
+                                    statemachine_config[i].speed_control_method == SPEED_CONTROL_METHOD_ITHO_RF ? "rf" : "fan");
             cJSON_AddStringToObject(s, "s_name", statemachine_config[i].state_name);
             cJSON_AddNumberToObject(s, "s_st_h", statemachine_config[i].state_start_hour);
             cJSON_AddNumberToObject(s, "s_st_m", statemachine_config[i].state_start_minute);

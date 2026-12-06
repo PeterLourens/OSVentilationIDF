@@ -23,6 +23,29 @@ RH_Sensors_t rh_sensors[MAX_SENSORS] = {};
 
 static bool co2_sensor_high_state[MAX_SENSORS] = {false};
 
+static void set_state_fanspeed(int state_config_index, int fanspeed)
+{
+    speed_control_method_t method = SPEED_CONTROL_METHOD_CONFIGURED;
+    if (state_config_index >= 0 && state_config_index < MAX_NR_STATES && state_config_mutex)
+    {
+        if (xSemaphoreTake(state_config_mutex, pdMS_TO_TICKS(50)) == pdTRUE)
+        {
+            method = statemachine_config[state_config_index].speed_control_method;
+            xSemaphoreGive(state_config_mutex);
+        }
+        else
+        {
+            LOGW(TAG, "set_state_fanspeed: could not read state config; using configured fan control");
+        }
+    }
+    else
+    {
+        LOGW(TAG, "set_state_fanspeed: invalid state config index %d; using configured fan control", state_config_index);
+    }
+
+    set_fanspeed_with_method(fanspeed, method);
+}
+
 static int update_co2_sensor_hysteresis(int co2lowlevel, int co2highlevel)
 {
     int count = 0;
@@ -66,7 +89,6 @@ void init_statemachine(void)
         LOGW(TAG, "init_statemachine: statemachine_mutex unavailable; applying defaults locally");
     }
 
-    set_fanspeed(FANSPEED_LOW);
 }
 
 void run_statemachine(void)
@@ -178,7 +200,15 @@ void init_transitions(void)
         LOGW(TAG, "init_transitions: could not update sm_actuals");
     }
 
-    set_fanspeed(FANSPEED_LOW);
+    int state_config_index = find_state_index_by_name_ci(new_state == STATE_NR_DAY ? STATE_DAY : STATE_NIGHT);
+    if (state_config_index >= 0)
+    {
+        set_state_fanspeed(state_config_index, FANSPEED_LOW);
+    }
+    else
+    {
+        set_fanspeed(FANSPEED_LOW);
+    }
 }
 
 void day_transitions(void)
@@ -264,7 +294,7 @@ void day_transitions(void)
         LOGW(TAG, "day_transitions: could not take statemachine_mutex");
     }
 
-    set_fanspeed(state_fanspeed);
+    set_state_fanspeed(state_config_index, state_fanspeed);
 
     // Update elapsed time
     {
@@ -416,7 +446,7 @@ void night_transitions(void)
         LOGW(TAG, "night_transitions: could not take statemachine_mutex");
     }
 
-    set_fanspeed(state_fanspeed);
+    set_state_fanspeed(state_config_index, state_fanspeed);
 
     // Update elapsed time
     {
@@ -569,7 +599,7 @@ void high_co2_day_transitions(void)
         LOGW(TAG, "high_co2_day_transitions: could not take statemachine_mutex");
     }
 
-    set_fanspeed(state_fanspeed);
+    set_state_fanspeed(state_config_index, state_fanspeed);
 
     // Update elapsed time in the same way as the other state handlers
     {
@@ -789,7 +819,7 @@ void high_co2_night_transitions(void)
         LOGW(TAG, "high_co2_night_transitions: could not take statemachine_mutex");
     }
 
-    set_fanspeed(state_fanspeed);
+    set_state_fanspeed(state_config_index, state_fanspeed);
 
     // Update elapsed time in the same way as the other state handlers
     {
@@ -996,7 +1026,7 @@ void high_rh_day_transitions(void)
         xSemaphoreGive(statemachine_mutex);
     }
 
-    set_fanspeed(state_fanspeed);
+    set_state_fanspeed(state_config_index, state_fanspeed);
 
     // Count RH sensors above thresholds using selected list
     for (int i = 0; i < rh_sensor_counter; ++i)
@@ -1174,7 +1204,7 @@ void high_rh_night_transitions(void)
         xSemaphoreGive(statemachine_mutex);
     }
 
-    set_fanspeed(state_fanspeed);
+    set_state_fanspeed(state_config_index, state_fanspeed);
 
     // Count RH sensors above thresholds
     for (int i = 0; i < rh_sensor_counter; ++i)
@@ -1311,7 +1341,7 @@ void cooking_transitions(void)
         xSemaphoreGive(statemachine_mutex);
     }
 
-    set_fanspeed(state_fanspeed);
+    set_state_fanspeed(state_index, state_fanspeed);
 
     // After duration expires, return to day or night depending on time
     if (!cooking_times())
@@ -1336,12 +1366,20 @@ void valve_cycle_day_transitions(void)
         return;
     }
 
-    // If valve cycling condition is true, apply the state's valve positions
+    // If valve cycling condition is true, apply the state's fan speed and valve positions.
     if (valve_cycle_times_day())
     {
+        int state_fanspeed = FANSPEED_LOW;
+        if (state_config_mutex && xSemaphoreTake(state_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
+        {
+            state_fanspeed = statemachine_config[idx].fanspeed;
+            xSemaphoreGive(state_config_mutex);
+        }
+        set_state_fanspeed(idx, state_fanspeed);
         if (statemachine_mutex && xSemaphoreTake(statemachine_mutex, pdMS_TO_TICKS(50)) == pdTRUE)
         {
             sm_actuals.state = STATE_NR_CYCLINGDAY;
+            sm_actuals.fanspeed = state_fanspeed;
             xSemaphoreGive(statemachine_mutex);
         }
         valve_position_statemachine(idx);
@@ -1370,9 +1408,17 @@ void valve_cycle_night_transitions(void)
 
     if (valve_cycle_times_night())
     {
+        int state_fanspeed = FANSPEED_LOW;
+        if (state_config_mutex && xSemaphoreTake(state_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
+        {
+            state_fanspeed = statemachine_config[idx].fanspeed;
+            xSemaphoreGive(state_config_mutex);
+        }
+        set_state_fanspeed(idx, state_fanspeed);
         if (statemachine_mutex && xSemaphoreTake(statemachine_mutex, pdMS_TO_TICKS(50)) == pdTRUE)
         {
             sm_actuals.state = STATE_NR_CYCLINGNIGHT;
+            sm_actuals.fanspeed = state_fanspeed;
             xSemaphoreGive(statemachine_mutex);
         }
         valve_position_statemachine(idx);
@@ -1406,7 +1452,7 @@ void manual_high_speed_transitions(void)
         xSemaphoreGive(statemachine_mutex);
     }
 
-    set_fanspeed(FANSPEED_HIGH);
+    set_state_fanspeed(idx, FANSPEED_HIGH);
     valve_position_statemachine(idx);
 
     // Manual mode remains until external command clears it (handled elsewhere)

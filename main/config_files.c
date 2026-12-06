@@ -1153,8 +1153,9 @@ bool parse_int_flexible(const cJSON *item, int *out)
 /**
  * @brief Parse a single statemachine state object from JSON.
  *
- * This helper maps JSON fields such as state_name, fanspeed, timing, valve
- * positions, and enable_state into the runtime Statemachine_config_t structure.
+ * This helper maps JSON fields such as state_name, fanspeed,
+ * speed_control_method, timing, valve positions, and enable_state into the
+ * runtime Statemachine_config_t structure.
  * @param obj JSON object describing a single state.
  * @param out Destination state config structure.
  * @return true if parsing succeeded, false otherwise.
@@ -1168,6 +1169,12 @@ bool parse_state_object(const cJSON *obj, Statemachine_config_t *out)
 
     (void)parse_bool_flexible(cJSON_GetObjectItemCaseSensitive(obj, "enable_state"), &out->enable_state);
     (void)parse_int_flexible(cJSON_GetObjectItemCaseSensitive(obj, "fanspeed"), &out->fanspeed);
+    int speed_control_method = SPEED_CONTROL_METHOD_CONFIGURED;
+    if (parse_int_flexible(cJSON_GetObjectItemCaseSensitive(obj, "speed_control_method"), &speed_control_method) &&
+        speed_control_method == SPEED_CONTROL_METHOD_ITHO_RF)
+    {
+        out->speed_control_method = SPEED_CONTROL_METHOD_ITHO_RF;
+    }
 
     cJSON *nm = cJSON_GetObjectItemCaseSensitive(obj, "state_name");
     if (cJSON_IsString(nm) && nm->valuestring)

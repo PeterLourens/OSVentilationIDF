@@ -3,7 +3,7 @@
 This project is intended as a replacement of the Itho Demandflow controller. The reason that this project was started because my controller at home was behaving strange, the transformer and fuse failed and it is expensive to replace. With modern microcontrollers it should be relatively easy to make a controller for such a system. This project is inspired by the orignal Itho controller but not an exact copy of the Itho controller. Compared to the Itho controller, this design provides full transparancy on what it exactly does. 
 
 The basis for this design is:
-* Speed of Itho fan can be controlled by either MQTT or HTTP API with settings Low, Medium and High. To set the fanspeed of an Itho fan see https://www.nrgwatch.nl/
+* Fan speed can be set to Low, Medium, or High using the configured fan-control method or Itho RF. Select the method per state in the Statemachine configuration screen; Itho RF requires a board with a CC1101 module.
 * The controller has 12 channels for 12 Itho valves of type "DemandFlow Klep" (Itho product number 545-7100). No changes required to the default connection on the valve.
 * This controller can be a 1:1 replacement, it fits in the existing housing except for the location of the lights
 * The system must be modular, e.g. it is not required to add the display, a different I2C RTC could be used, the number, type and location of sensors can be adjusted in the application

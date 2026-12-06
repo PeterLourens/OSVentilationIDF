@@ -75,6 +75,12 @@
 #define FANSPEED_MEDIUM 2
 #define FANSPEED_HIGH 3
 
+typedef enum
+{
+    SPEED_CONTROL_METHOD_CONFIGURED = 0,
+    SPEED_CONTROL_METHOD_ITHO_RF = 1
+} speed_control_method_t;
+
 // Number of samples for moving average calculation
 #define SENSOR_AVG_SIZE (MAX_I2C_BUSES * CHANNELS_PER_BUS * 5) // 5 averaged fields
 
@@ -370,6 +376,7 @@ typedef struct
 {
     bool enable_state;                   /**< Whether this state is active in the runtime schedule. */
     int fanspeed;                        /**< Fan speed for this state: 0=low, 1=medium, 2=high. */
+    speed_control_method_t speed_control_method; /**< Fan command transport for this state. */
     char state_name[MEDIUM_CONFIG_ITEM]; /**< Name of the state, used in UI and logs. */
     int state_start_hour;                /**< State start hour (0-23). */
     int state_start_minute;              /**< State start minute (0-59). */

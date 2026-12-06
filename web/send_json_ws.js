@@ -780,6 +780,10 @@
                 setElementValue('s' + index + '_fanspeed', stateObj.s_fanspeed);
             }
 
+            if (typeof stateObj.s_speed_control_method !== 'undefined') {
+                setElementValue('s' + index + '_speed_control_method', stateObj.s_speed_control_method);
+            }
+
             if (typeof stateObj.s_name !== 'undefined') {
                 setElementValue('s' + index + '_name', stateObj.s_name);
             }
@@ -838,6 +842,7 @@
 
                     const name = stateObj.s_name || '';
                     const fanspeed = stateObj.s_fanspeed || '';
+                    const speedControlMethod = stateObj.s_speed_control_method === 'rf' ? 'Itho RF' : 'Configured fan control';
                     const startH = (typeof stateObj.s_st_h !== 'undefined') ? stateObj.s_st_h : '';
                     const startM = (typeof stateObj.s_st_m !== 'undefined') ? stateObj.s_st_m : '';
                     const endH = (typeof stateObj.s_end_h !== 'undefined') ? stateObj.s_end_h : '';
@@ -850,6 +855,7 @@
                     const fields = [
                         { label: 'Name', value: name },
                         { label: 'Fanspeed', value: fanspeed },
+                        { label: 'Speed control method', value: speedControlMethod },
                         { label: 'Start', value: `${startH}:${String(startM).padStart(2, '0')}` },
                         { label: 'End', value: `${endH}:${String(endM).padStart(2, '0')}` },
                         { label: 'Duration (min)', value: dur },
