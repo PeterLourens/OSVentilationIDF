@@ -149,10 +149,12 @@ extern TaskHandle_t task_i2c_sensors;
 extern TaskHandle_t task_i2c_ds3231;
 extern TaskHandle_t task_wifi;
 extern TaskHandle_t task_ethernet;
+extern TaskHandle_t task_main;
 extern TaskHandle_t task_i2c_lcd;
 extern TaskHandle_t task_rgb_leds;
 extern TaskHandle_t task_statemachine;
 extern TaskHandle_t task_valvectrl;
+extern TaskHandle_t task_cc1101;
 extern TaskHandle_t task_mqtt;
 extern TaskHandle_t task_influxdb;
 extern TaskHandle_t network_manager_task_handle;
@@ -451,6 +453,8 @@ typedef struct
     uint32_t stack_sys_stats;       /**< Stack high-water mark for system stats task. */
     uint32_t stack_syslog;          /**< Stack high-water mark for syslog task. */
     uint32_t stack_uart_sender;     /**< Stack high-water mark for UART sender task. */
+    uint32_t stack_cc1101;          /**< Stack high-water mark for CC1101 task. */
+    uint32_t stack_main;            /**< Stack high-water mark for main task. */
 
 } Statemachine_actuals_t;
 

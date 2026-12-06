@@ -12,6 +12,7 @@
 #include "main.h"
 #include "cJSON.h"
 #include "esp_rom_sys.h"
+#include "globals.h"
 
 static const char *TAG = "main";
 
@@ -96,6 +97,8 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
  */
 void app_main(void)
 {
+    task_main = xTaskGetCurrentTaskHandle();
+
     esp_reset_reason_t reason = esp_reset_reason();
     ESP_LOGI("boot", "Reset reason: %d", reason);
     ESP_LOGI("boot", "Printing saved backtrace (if any):");
