@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "logging.h"
 
 #define ITHO_FRAME_CAPACITY 240
 #define ITHO_DECODED_CAPACITY 96

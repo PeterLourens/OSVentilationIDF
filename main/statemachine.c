@@ -75,6 +75,47 @@ static int update_co2_sensor_hysteresis(int co2lowlevel, int co2highlevel)
     return count;
 }
 
+/**
+ * @brief Apply hysteresis-based CO2 valve positions using co2_sensor_high_state.
+ *
+ * When open_all_when_none_high is true and !any_high, all CO2-mapped valves open
+ * to 20; otherwise each CO2-mapped valve opens to 20 while any mapped sensor
+ * remains in co2_sensor_high_state and closes to 4 once all drop below co2lowlevel.
+ */
+static void apply_co2_valve_hysteresis(int *state_valve_position, bool open_all_when_none_high, bool any_high, const char *caller_name)
+{
+    bool valve_has_co2_sensor[MAX_VALVE_COUNT] = {false};
+    bool valve_open[MAX_VALVE_COUNT] = {false};
+
+    for (int i = 0; i < co2_sensor_counter; ++i)
+    {
+        const char *vname = co2_sensors[i].valve ? co2_sensors[i].valve : "(unknown)";
+        char valve_copy[MEDIUM_CONFIG_ITEM] = {0};
+        strncpy(valve_copy, vname, sizeof(valve_copy) - 1);
+
+        char *substr = strstr(valve_copy, "valve");
+        int valve_nr = -1;
+        if (substr)
+            valve_nr = atoi(substr + 5);
+
+        if (valve_nr < 0 || valve_nr >= MAX_VALVE_COUNT)
+        {
+            LOGW(TAG, "%s: invalid valve parsed from '%s'", caller_name, vname);
+            continue;
+        }
+
+        valve_has_co2_sensor[valve_nr] = true;
+        if ((open_all_when_none_high && !any_high) || co2_sensor_high_state[i])
+            valve_open[valve_nr] = true;
+    }
+
+    for (int i = 0; i < MAX_VALVE_COUNT; ++i)
+    {
+        if (valve_has_co2_sensor[i])
+            state_valve_position[i] = valve_open[i] ? 20 : 4;
+    }
+}
+
 // Functions for the state machine would go here
 void init_statemachine(void)
 {
@@ -88,7 +129,6 @@ void init_statemachine(void)
     {
         LOGW(TAG, "init_statemachine: statemachine_mutex unavailable; applying defaults locally");
     }
-
 }
 
 void run_statemachine(void)
@@ -524,7 +564,6 @@ void high_co2_day_transitions(void)
     bool valve_move_locked = false;
     int co2_sensors_high = 0;
     int state_valve_position[MAX_VALVE_COUNT] = {0};
-    bool valve_open[MAX_VALVE_COUNT] = {false};
 
     if (!sensors_queues_ready || sensor_avg_queue == NULL)
     {
@@ -583,14 +622,14 @@ void high_co2_day_transitions(void)
     }
 
     select_sensors();
+    co2_sensors_high = update_co2_sensor_hysteresis(co2lowlevel, co2highlevel);
 
     if (statemachine_mutex && xSemaphoreTake(statemachine_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
     {
         sm_actuals.state = STATE_NR_HIGHCO2DAY;
         sm_actuals.fanspeed = state_fanspeed;
         valve_move_locked = sm_actuals.valve_lock;
-        sm_actuals.co2_sensors_high = update_co2_sensor_hysteresis(co2lowlevel, co2highlevel);
-        co2_sensors_high = sm_actuals.co2_sensors_high;
+        sm_actuals.co2_sensors_high = co2_sensors_high;
 
         xSemaphoreGive(statemachine_mutex);
     }
@@ -612,54 +651,7 @@ void high_co2_day_transitions(void)
     }
 
     // Hysteresis per valve based on selected CO2 sensors
-    for (int i = 0; i < co2_sensor_counter; ++i)
-    {
-        const char *vname = co2_sensors[i].valve ? co2_sensors[i].valve : "(unknown)";
-        float reading = co2_sensors[i].co2_reading;
-        char valve_copy[MEDIUM_CONFIG_ITEM] = {0};
-        strncpy(valve_copy, vname, sizeof(valve_copy) - 1);
-
-        // Extract numeric valve index if present
-        int valve_nr = -1;
-        char *substr = strstr(valve_copy, "valve");
-        if (substr)
-        {
-            char *num = substr + 5;
-            valve_nr = atoi(num);
-        }
-
-        if (valve_nr < 0 || valve_nr >= MAX_VALVE_COUNT)
-        {
-            LOGW(TAG, "high_co2_day_transitions: invalid valve parsed from '%s'", vname);
-            continue;
-        }
-
-        // Apply hysteresis
-        if (valve_open[valve_nr])
-        {
-            if (reading < co2lowlevel)
-            {
-                valve_open[valve_nr] = false;
-                state_valve_position[valve_nr] = 4;
-            }
-            else
-            {
-                state_valve_position[valve_nr] = 20;
-            }
-        }
-        else
-        {
-            if (reading > co2highlevel)
-            {
-                valve_open[valve_nr] = true;
-                state_valve_position[valve_nr] = 20;
-            }
-            else
-            {
-                state_valve_position[valve_nr] = 4;
-            }
-        }
-    }
+        apply_co2_valve_hysteresis(state_valve_position, false, co2_sensors_high > 0, "high_co2_day_transitions");
 
     // Apply temporary valve positions to a temp state config (safe under mutex)
     if (state_config_mutex && xSemaphoreTake(state_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
@@ -738,7 +730,6 @@ void high_co2_night_transitions(void)
     bool valve_move_locked = false;
     int co2_sensors_high = 0;
     int state_valve_position[MAX_VALVE_COUNT] = {0};
-    bool valve_open[MAX_VALVE_COUNT] = {false};
 
     if (!sensors_queues_ready || sensor_avg_queue == NULL)
     {
@@ -796,21 +787,15 @@ void high_co2_night_transitions(void)
     }
 
     select_sensors();
+    co2_sensors_high = update_co2_sensor_hysteresis(co2lowlevel, co2highlevel);
+    bool any_high = (co2_sensors_high > 0);
 
-    bool any_high = false;
     if (statemachine_mutex && xSemaphoreTake(statemachine_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
     {
         sm_actuals.state = STATE_NR_HIGHCO2NIGHT;
         sm_actuals.fanspeed = state_fanspeed;
         valve_move_locked = sm_actuals.valve_lock;
-        sm_actuals.co2_sensors_high = update_co2_sensor_hysteresis(co2lowlevel, co2highlevel);
-        for (int i = 0; i < co2_sensor_counter; ++i)
-        {
-            if (co2_sensor_high_state[i])
-                any_high = true;
-        }
-
-        co2_sensors_high = sm_actuals.co2_sensors_high;
+        sm_actuals.co2_sensors_high = co2_sensors_high;
 
         xSemaphoreGive(statemachine_mutex);
     }
@@ -842,59 +827,8 @@ void high_co2_night_transitions(void)
     //       co2_sensors_high++;
     //}
 
-    // Default behavior: if no sensor is high, open CO2 valves to 20
-    for (int i = 0; i < co2_sensor_counter; ++i)
-    {
-        const char *vname = co2_sensors[i].valve ? co2_sensors[i].valve : "(unknown)";
-        char valve_copy[MEDIUM_CONFIG_ITEM] = {0};
-        strncpy(valve_copy, vname, sizeof(valve_copy) - 1);
-
-        char *substr = strstr(valve_copy, "valve");
-        int valve_nr = -1;
-        if (substr)
-            valve_nr = atoi(substr + 5);
-
-        if (valve_nr < 0 || valve_nr >= MAX_VALVE_COUNT)
-        {
-            LOGW(TAG, "high_co2_night_transitions: invalid valve parsed from '%s'", vname);
-            continue;
-        }
-
-        float reading = co2_sensors[i].co2_reading;
-
-        if (!any_high)
-        {
-            valve_open[valve_nr] = true;
-            state_valve_position[valve_nr] = 20;
-        }
-        else
-        {
-            if (valve_open[valve_nr])
-            {
-                if (reading < co2lowlevel)
-                {
-                    valve_open[valve_nr] = false;
-                    state_valve_position[valve_nr] = 4;
-                }
-                else
-                {
-                    state_valve_position[valve_nr] = 20;
-                }
-            }
-            else
-            {
-                if (reading > co2highlevel)
-                {
-                    valve_open[valve_nr] = true;
-                    state_valve_position[valve_nr] = 20;
-                }
-                else
-                {
-                    state_valve_position[valve_nr] = 4;
-                }
-            }
-        }
-    }
+        // Default behavior: if no sensor is high, open CO2 valves to 20; otherwise apply hysteresis per valve
+        apply_co2_valve_hysteresis(state_valve_position, true, any_high, "high_co2_night_transitions");
 
     // Write temp valve positions under mutex
     if (state_config_mutex && xSemaphoreTake(state_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
