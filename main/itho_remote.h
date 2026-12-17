@@ -1,3 +1,7 @@
+/**
+ * @file itho_remote.h
+ * @brief Public interface and CC1101 constants for Itho RF support.
+ */
 /*
  * Derived from IthoCC1101 by Klusjesman, supersjimmie, and arjenhiemstra.
  * Upstream source: https://github.com/arjenhiemstra/ithowifi/tree/a93b17c0a20596912656f6e354e5e3f259ab2f9e/software/NRG_itho_wifi/main/cc1101
@@ -12,6 +16,9 @@
 #include "esp_err.h"
 #include "logging.h"
 
+/** @name Itho RF frame and timing limits
+ *  Capacities, retry limits, and timeouts used by the RF driver.
+ *  @{ */
 #define ITHO_FRAME_CAPACITY 240
 #define ITHO_DECODED_CAPACITY 96
 #define ITHO_FIFO_CAPACITY 64
@@ -27,7 +34,11 @@
 #define ITHO_JOIN_TIMEOUT_US 5000000
 #define ITHO_MESSAGE_TYPE_W 2
 #define ITHO_BIND_OPCODE 0x1FC9
+/** @} */
 
+/** @name CC1101 register addresses and control values
+ *  Definitions used to configure and operate the CC1101 transceiver.
+ *  @{ */
 #define CC1101_IOCFG1 0x01
 #define CC1101_IOCFG0 0x02
 #define CC1101_IOCFG2 0x00
@@ -90,32 +101,91 @@
 #define CC1101_TXBYTES_COUNT_MASK 0x7F
 #define CC1101_RXBYTES_OVERFLOW 0x80
 #define CC1101_RXBYTES_COUNT_MASK 0x7F
+/** @} */
 
+/** Selects which Itho over-the-air command format is used for transmission. */
 typedef enum
 {
+    /** RAMSES-II style Itho frames. */
     ITHO_RF_PROTOCOL_NEW,
+    /** Legacy one-way Itho RF frame format. */
     ITHO_RF_PROTOCOL_OLD,
 } itho_rf_protocol_t;
 
+/** Current outcome of the virtual remote's join/leave operation. */
 typedef enum
 {
+    /** No join or leave result is currently available. */
     ITHO_REMOTE_JOIN_STATUS_UNKNOWN,
+    /** A new-protocol join was sent; waiting for the fan's confirmation. */
     ITHO_REMOTE_JOIN_STATUS_PENDING,
+    /** The fan confirmed the virtual remote join. */
     ITHO_REMOTE_JOIN_STATUS_JOINED,
+    /** No join confirmation arrived before the timeout. */
     ITHO_REMOTE_JOIN_STATUS_UNCONFIRMED,
+    /** A legacy-protocol join was sent; that protocol has no confirmation. */
     ITHO_REMOTE_JOIN_STATUS_OLD_PROTOCOL_SENT,
+    /** A leave command was sent; leave is not confirmed over RF. */
     ITHO_REMOTE_JOIN_STATUS_LEAVE_UNCONFIRMED,
 } itho_remote_join_status_t;
 
+/**
+ * @brief Initialize the virtual remote identity and load the saved RF protocol.
+ * @return ESP_OK on success, or an ESP-IDF error code.
+ */
 esp_err_t itho_remote_init(void);
+
+/** @brief Configure the CC1101 for Itho RF reception and start listening. */
 esp_err_t itho_remote_start_receive(void);
+
+/**
+ * @brief Read one completed RF capture, decode it, and log any valid Itho message.
+ * @return ESP_OK when handled (including a discarded oversized capture), or an error.
+ */
 esp_err_t itho_remote_receive_packet(void);
+
+/**
+ * @brief Poll the CC1101 and receive a packet when one is ready.
+ * @return ESP_OK if no packet is ready or it was handled, otherwise an error.
+ */
 esp_err_t itho_remote_check_receive(void);
+
+/**
+ * @brief Get the current virtual remote join status.
+ * @return The current join/leave status; a pending new-protocol join may
+ *         transition to unconfirmed after the configured timeout.
+ */
 itho_remote_join_status_t itho_remote_get_join_status(void);
+
+/** @brief Get the currently selected RF protocol. */
 itho_rf_protocol_t itho_remote_get_protocol(void);
+
+/**
+ * @brief Select and persist the RF protocol used for subsequent transmissions.
+ * @param protocol Protocol to select.
+ * @return ESP_OK on success, ESP_ERR_INVALID_ARG for an unsupported value,
+ *         or an NVS error if persistence fails.
+ */
 esp_err_t itho_remote_set_protocol(itho_rf_protocol_t protocol);
+
+/**
+ * @brief Send the virtual remote join/bind message.
+ * @return ESP_OK when the message was transmitted, or an ESP-IDF error code.
+ */
 esp_err_t itho_remote_send_join(void);
+
+/**
+ * @brief Send the virtual remote leave/unbind message.
+ * @return ESP_OK when the message was transmitted, or an ESP-IDF error code.
+ */
 esp_err_t itho_remote_send_leave(void);
+
+/**
+ * @brief Set ventilation speed using the selected Itho RF protocol.
+ * @param speed Speed selector: 1 (low), 2 (medium), or 3 (high).
+ * @return ESP_OK when transmitted, ESP_ERR_INVALID_ARG for an unsupported speed,
+ *         or another ESP-IDF error code.
+ */
 esp_err_t itho_remote_send_speed(uint8_t speed);
 
 #endif
