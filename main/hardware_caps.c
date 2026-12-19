@@ -121,7 +121,7 @@ static const hw_caps_t hw_v5 = {
     .has_wifi_led = true,
     .has_eth_led = true,
 
-    .pin_wifi_led = 45,
+    .pin_wifi_led = 16,
     .pin_eth_led = 46,
 
     .i2c_master_bus0_sda_io = 18,
@@ -137,10 +137,10 @@ static const hw_caps_t hw_v5 = {
     .w5500_rst_gpio = 8,
 
     .cc1101_miso_gpio = 15,
-    .cc1101_mosi_gpio = 16,
+    .cc1101_mosi_gpio = 45,
     .cc1101_sclk_gpio = 14,
-    .cc1101_cs_gpio = 5,
-    .cc1101_int_gpio = 21,
+    .cc1101_cs_gpio = 21,
+    .cc1101_int_gpio = 5,
 
     .uart0_tx_gpio = 43,
     .uart0_rx_gpio = 44,
