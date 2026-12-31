@@ -17,6 +17,7 @@
 #include "itho_remote.h"
 #include "task_cc1101.h"
 #include "task_uart_sender.h"
+#include "http_api.h"
 
 #include <stdarg.h>
 
@@ -1344,13 +1345,20 @@ static esp_err_t reset_valves_handler(httpd_req_t *req)
  */
 static esp_err_t stop_statemachine_handler(httpd_req_t *req)
 {
+    int previous_state = -1;
     if (statemachine_mutex && xSemaphoreTake(statemachine_mutex, (TickType_t)10) == pdTRUE)
     {
+        previous_state = sm_actuals.state;
         sm_actuals.state = STATE_NR_STOPPED;
         xSemaphoreGive(statemachine_mutex);
     }
 
-    LOGI(TAG, "Statemachine stopped via web request");
+    LOGW(TAG, "POST /stop_statemachine changed state %d (%s) -> %d (%s)",
+         previous_state,
+         previous_state >= STATE_NR_ERROR && previous_state < STATE_NR_MAX
+             ? state_nr_to_str((state_nr_t)previous_state)
+             : "invalid",
+         STATE_NR_STOPPED, state_nr_to_str(STATE_NR_STOPPED));
 
     // return valvecontrol page so UI stays consistent
     httpd_resp_set_type(req, "text/html");
@@ -1827,6 +1835,54 @@ esp_err_t http_server_start(void)
  */
 void register_http_handlers(httpd_handle_t server)
 {
+    httpd_uri_t fan_manual_uri = {
+        .uri = "/api/fan/manual",
+        .method = HTTP_POST,
+        .handler = http_api_manual_post_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &fan_manual_uri);
+
+    httpd_uri_t fan_manual_options_uri = {
+        .uri = "/api/fan/manual",
+        .method = HTTP_OPTIONS,
+        .handler = http_api_options_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &fan_manual_options_uri);
+
+    httpd_uri_t fan_auto_uri = {
+        .uri = "/api/fan/auto",
+        .method = HTTP_POST,
+        .handler = http_api_auto_post_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &fan_auto_uri);
+
+    httpd_uri_t fan_status_uri = {
+        .uri = "/api/fan/status",
+        .method = HTTP_GET,
+        .handler = http_api_status_get_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &fan_status_uri);
+
+    httpd_uri_t fan_status_options_uri = {
+        .uri = "/api/fan/status",
+        .method = HTTP_OPTIONS,
+        .handler = http_api_options_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &fan_status_options_uri);
+
+    httpd_uri_t fan_auto_options_uri = {
+        .uri = "/api/fan/auto",
+        .method = HTTP_OPTIONS,
+        .handler = http_api_options_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &fan_auto_options_uri);
+
     httpd_uri_t pure_min_css_uri = {
         .uri = "/pure_min.css",
         .method = HTTP_GET,

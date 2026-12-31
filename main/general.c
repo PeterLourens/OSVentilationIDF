@@ -48,8 +48,10 @@ const char *state_nr_to_str(state_nr_t state)
         return "CYCLING_DAY";
     case STATE_NR_CYCLINGNIGHT:
         return "CYCLING_NIGHT";
-    case STATE_NR_MANUALHS:
+    case STATE_NR_MANUAL_HIGH_SPEED:
         return "MANUAL_HS";
+    case STATE_NR_MANUAL_LOW_SPEED:
+        return "MANUAL_LS";
     case STATE_NR_STOPPED:
         return "STOPPED";
     case STATE_NR_TEMP:

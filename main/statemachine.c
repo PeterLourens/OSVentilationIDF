@@ -10,6 +10,7 @@
  */
 
 #include "statemachine.h"
+#include "http_api.h"
 
 static const char *TAG = "sm";
 
@@ -180,8 +181,11 @@ void run_statemachine(void)
     case STATE_NR_CYCLINGNIGHT:
         valve_cycle_night_transitions();
         break;
-    case STATE_NR_MANUALHS:
+    case STATE_NR_MANUAL_HIGH_SPEED:
         manual_high_speed_transitions();
+        break;
+    case STATE_NR_MANUAL_LOW_SPEED:
+        manual_low_speed_transitions();
         break;
     default:
         LOGE(TAG, "run_statemachine: unknown state %d, resetting to INIT", temp_state);
@@ -192,17 +196,18 @@ void run_statemachine(void)
 
 void stopped_transitions(void)
 {
+    // run_statemachine() calls this only after reading STATE_NR_STOPPED. Do not
+    // write that snapshot back here: an API command may have changed the state
+    // after the snapshot, and writing STOPPED would overwrite the new command.
+    bool still_stopped = false;
     if (statemachine_mutex && xSemaphoreTake(statemachine_mutex, pdMS_TO_TICKS(50)) == pdTRUE)
     {
-        sm_actuals.state = STATE_NR_STOPPED;
+        still_stopped = sm_actuals.state == STATE_NR_STOPPED;
         xSemaphoreGive(statemachine_mutex);
     }
-    else
-    {
-        LOGW(TAG, "stopped_transitions: could not take statemachine_mutex");
-    }
 
-    LOGI(TAG, "State is stopped. Use valve control web page to start.");
+    if (still_stopped)
+        LOGI(TAG, "State is stopped. Use valve control web page to start.");
 }
 
 void init_transitions(void)
@@ -651,7 +656,7 @@ void high_co2_day_transitions(void)
     }
 
     // Hysteresis per valve based on selected CO2 sensors
-        apply_co2_valve_hysteresis(state_valve_position, false, co2_sensors_high > 0, "high_co2_day_transitions");
+    apply_co2_valve_hysteresis(state_valve_position, false, co2_sensors_high > 0, "high_co2_day_transitions");
 
     // Apply temporary valve positions to a temp state config (safe under mutex)
     if (state_config_mutex && xSemaphoreTake(state_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
@@ -827,8 +832,8 @@ void high_co2_night_transitions(void)
     //       co2_sensors_high++;
     //}
 
-        // Default behavior: if no sensor is high, open CO2 valves to 20; otherwise apply hysteresis per valve
-        apply_co2_valve_hysteresis(state_valve_position, true, any_high, "high_co2_night_transitions");
+    // Default behavior: if no sensor is high, open CO2 valves to 20; otherwise apply hysteresis per valve
+    apply_co2_valve_hysteresis(state_valve_position, true, any_high, "high_co2_night_transitions");
 
     // Write temp valve positions under mutex
     if (state_config_mutex && xSemaphoreTake(state_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
@@ -1368,26 +1373,47 @@ void valve_cycle_night_transitions(void)
     }
 }
 
-// Manual high speed transitions (manual override)
-void manual_high_speed_transitions(void)
+static void manual_speed_transitions(const char *state_name, int state_nr, int fanspeed, esp_err_t (*set_speed)(void))
 {
-    int idx = find_state_index_by_name_ci(STATE_MANUALHS);
-    if (idx < 0)
+    if (http_api_manual_override_expired())
     {
-        LOGW(TAG, "manual_high_speed_transitions: manual state not configured");
+        esp_err_t err = http_api_set_fanspeed_auto();
+        if (err != ESP_OK)
+            LOGE(TAG, "Could not return to automatic fan control: %s", esp_err_to_name(err));
         return;
     }
 
-    // Set fanspeed to high and keep valves as configured for manual state
+    int idx = find_state_index_by_name_ci(state_name);
+
+    esp_err_t err = set_speed();
+    if (err != ESP_OK)
+        LOGE(TAG, "Failed to request manual fan speed %d: %s", fanspeed, esp_err_to_name(err));
+
     if (statemachine_mutex && xSemaphoreTake(statemachine_mutex, pdMS_TO_TICKS(50)) == pdTRUE)
     {
-        sm_actuals.state = STATE_NR_MANUALHS;
-        sm_actuals.fanspeed = FANSPEED_HIGH;
+        sm_actuals.state = state_nr;
+        sm_actuals.fanspeed = fanspeed;
         xSemaphoreGive(statemachine_mutex);
     }
 
-    set_state_fanspeed(idx, FANSPEED_HIGH);
-    valve_position_statemachine(idx);
+    if (idx >= 0)
+    {
+        valve_position_statemachine(idx);
+    }
+    else
+    {
+        LOGW(TAG, "%s state is not configured; leaving valve positions unchanged", state_name);
+    }
 
-    // Manual mode remains until external command clears it (handled elsewhere)
+    // Manual mode remains until an external command selects another state.
+}
+
+void manual_high_speed_transitions(void)
+{
+    manual_speed_transitions(STATE_MANUAL_HIGH_SPEED, STATE_NR_MANUAL_HIGH_SPEED, FANSPEED_HIGH, http_api_set_fanspeed_high);
+}
+
+void manual_low_speed_transitions(void)
+{
+    manual_speed_transitions(STATE_MANUAL_LOW_SPEED, STATE_NR_MANUAL_LOW_SPEED, FANSPEED_LOW, http_api_set_fanspeed_low);
 }

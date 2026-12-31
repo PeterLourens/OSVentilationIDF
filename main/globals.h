@@ -100,7 +100,8 @@ extern const char *STATE_HIGHRHNIGHT;
 extern const char *STATE_COOKING;
 extern const char *STATE_CYCLINGDAY;
 extern const char *STATE_CYCLINGNIGHT;
-extern const char *STATE_MANUALHS;
+extern const char *STATE_MANUAL_HIGH_SPEED;
+extern const char *STATE_MANUAL_LOW_SPEED;
 extern const char *STATE_STOPPED;
 extern const char *STATE_TEMP;
 /** @} */

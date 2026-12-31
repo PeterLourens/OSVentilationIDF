@@ -25,9 +25,10 @@ const char *STATE_HIGHRHNIGHT = "highrhnight";    // state_nr = 7
 const char *STATE_COOKING = "cooking";            // state_nr = 8
 const char *STATE_CYCLINGDAY = "cyclingday";      // state_nr = 9
 const char *STATE_CYCLINGNIGHT = "cyclingnight";  // state_nr = 10
-const char *STATE_MANUALHS = "manual_high_speed"; // state_nr = 11
-const char *STATE_STOPPED = "stopped";            // state_nr = 12
-const char *STATE_TEMP = "temp";                  // state_nr = 13
+const char *STATE_MANUAL_HIGH_SPEED = "manual_high_speed"; // state_nr = 11
+const char *STATE_MANUAL_LOW_SPEED = "manual_low_speed";   // manual low speed override
+const char *STATE_STOPPED = "stopped";            // state_nr = 13
+const char *STATE_TEMP = "temp";                  // state_nr = 14
 
 // Queue handles
 QueueHandle_t sensor_queue = NULL;

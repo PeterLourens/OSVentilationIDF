@@ -745,8 +745,9 @@ void statemachine_set_speed(const char *payload, size_t len)
 	}
 	else
 	{
-		sm_actuals.state = STATE_NR_MANUALHS;
-		LOGI(TAG, "MQTT: MANUAL HIGH SPEED activated");
+		// MQTT activation of manual high speed is disabled for now.
+		// sm_actuals.state = STATE_NR_MANUAL_HIGH_SPEED;
+		// LOGI(TAG, "MQTT: MANUAL HIGH SPEED activated");
 	}
 
 	xSemaphoreGive(statemachine_mutex);
