@@ -31,6 +31,7 @@ void start_task_rgb_leds(void)
 void task_rgb_leds_code(void *pvParameters)
 {
     Statemachine_actuals_t snap;
+    static int last_logged_state = -1;
 
     esp_err_t err = init_rgb_led();
     if (err != ESP_OK)
@@ -48,6 +49,11 @@ void task_rgb_leds_code(void *pvParameters)
         {
             snap = sm_actuals;
             xSemaphoreGive(statemachine_mutex);
+            if (snap.state != last_logged_state)
+            {
+                LOGW(TAG, "LED snapshot sees state number %d", snap.state);
+                last_logged_state = snap.state;
+            }
             leds_update(&snap);
         }
         else

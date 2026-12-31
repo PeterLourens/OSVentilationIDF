@@ -10,6 +10,7 @@
  */
 
 #include "rgb_leds.h"
+#include "statemachine_states.h"
 
 static const char *TAG = "rgb_leds";
 
@@ -54,40 +55,36 @@ ColorName_t state_to_color(int state)
 {
     switch (state)
     {
-    case 0:
+    case STATE_NR_ERROR:
         return COLOR_RED; // Error
-    case 1:
+    case STATE_NR_INIT:
         return COLOR_GREEN; // Init
-    case 2:
+    case STATE_NR_DAY:
         return COLOR_YELLOW; // Day
-    case 3:
+    case STATE_NR_NIGHT:
         return COLOR_BLUE; // Night
-    case 4:
+    case STATE_NR_HIGHCO2DAY:
         return COLOR_DEEP_SKY_BLUE; // High CO2 day
-    case 5:
+    case STATE_NR_HIGHCO2NIGHT:
         return COLOR_SEA_GREEN; // High CO2 night
-    case 6:
+    case STATE_NR_HIGHRHDAY:
         return COLOR_DEEP_SKY_BLUE; // High RH day
-    case 7:
+    case STATE_NR_HIGHRHNIGHT:
         return COLOR_CHOCOLATE; // High RH night
-    case 8:
+    case STATE_NR_COOKING:
         return COLOR_GOLD; // Cooking
-    case 9:
+    case STATE_NR_CYCLINGDAY:
         return COLOR_DEEP_ORANGE; // Cycling day
-    case 10:
+    case STATE_NR_CYCLINGNIGHT:
         return COLOR_HOT_PINK; // Cycling night
-    case 11:
+    case STATE_NR_MANUAL_HIGH_SPEED:
         return COLOR_INDIGO; // Manual fan high speed
-    case 12:
+    case STATE_NR_MANUAL_LOW_SPEED:
         return COLOR_MINT; // Manual fan low speed
-    case 13:
+    case STATE_NR_STOPPED:
         return COLOR_MEDIUM_SLATE_BLUE; // Stopped
-    case 14:
+    case STATE_NR_TEMP:
         return COLOR_WHITE; // Temp
-    case 15:
-        return COLOR_TEAL; // Not used
-    case 16:
-        return COLOR_MAGENTA; // Not used
     default:
         return COLOR_PURPLE; // fallback
     }

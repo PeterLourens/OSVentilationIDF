@@ -10,6 +10,8 @@
  */
 
 #include "influxdb.h"
+#include "statemachine_states.h"
+#include "general.h"
 #include "freertos/task.h"
 
 static const char *TAG = "influxdb";
@@ -442,6 +444,7 @@ void influxdb_build_payload_actuals(char *out, size_t out_size)
                      "actuals "
                      "fanspeed=%d,"
                      "state=%d,"
+                     "state_name=\"%s\","
                      "co2_sensors_high=%d,"
                      "rh_sensors_high=%d,"
                      "valve_lock=%s,"
@@ -483,6 +486,7 @@ void influxdb_build_payload_actuals(char *out, size_t out_size)
                      "%lld\n",
                      sm_actuals.fanspeed,
                      sm_actuals.state,
+                     state_nr_to_str((state_nr_t)sm_actuals.state),
                      sm_actuals.co2_sensors_high,
                      sm_actuals.rh_sensors_high,
                      sm_actuals.valve_lock ? "true" : "false",
