@@ -605,6 +605,24 @@ void eth_init(void)
     s_eth_initialized = true;
     eth_started = false;
 
+    char hostname[MEDIUM_CONFIG_ITEM] = {0};
+    if (network_config_mutex && xSemaphoreTake(network_config_mutex, pdMS_TO_TICKS(100)) == pdTRUE)
+    {
+        strncpy(hostname, wifi_config.hostname, sizeof(hostname) - 1);
+        xSemaphoreGive(network_config_mutex);
+    }
+    else
+    {
+        LOGW(TAG, "eth_init: could not read configured hostname before starting DHCP");
+    }
+
+    if (hostname[0] != '\0')
+    {
+        esp_err_t hostname_err = esp_netif_set_hostname(eth_netif, hostname);
+        if (hostname_err != ESP_OK)
+            LOGW(TAG, "eth_init: failed to set hostname before DHCP: %s", esp_err_to_name(hostname_err));
+    }
+
     // Start DHCP client if configured for DHCP
     if (ethernet_config_is_dhcp_enabled())
     {

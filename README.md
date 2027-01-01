@@ -162,6 +162,8 @@ To be able to connect the controller to an existing Wifi access point both the S
 
 For DHCP mode the dropdown menu must set to "On" (default). If DHCP is set to off then all other field must be filled in order to make a proper manual Wifi connection. If only one DNS server is available then fill the same IP address in for both fields. There is no check on the validity of the filled in data so make sure the data is correct!
 
+The controller advertises its HTTP API over mDNS as `osventilation-cc1101.local` by default, so clients on the same local network can continue to find it when Ethernet/Wi-Fi failover changes its IP address. mDNS does not normally cross subnets or VLANs.
+
 Save the settings and reboot the controller with the "Restart ESP32" button.
 
 #### MQTT Settings

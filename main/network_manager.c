@@ -11,6 +11,7 @@
 
 #include <esp_attr.h>
 #include "network_manager.h"
+#include "controller_mdns.h"
 
 static const char *TAG = "net_mgr";
 
@@ -923,6 +924,10 @@ static void evaluate_config_and_apply(void)
         n = esp_netif_get_handle_from_ifkey("ETH_DEF");
         if (n)
             esp_netif_set_hostname(n, hostname);
+
+        esp_err_t mdns_err = controller_mdns_set_hostname(hostname);
+        if (mdns_err != ESP_OK && mdns_err != ESP_ERR_INVALID_STATE)
+            LOGW(TAG, "Failed to update mDNS hostname: %s", esp_err_to_name(mdns_err));
     }
 
     // Bring up the fail-safe AP before stopping Ethernet so the default route
@@ -1203,6 +1208,10 @@ static void network_manager_task(void *pvParameters)
 
     // Initial evaluation and publish of actuals
     evaluate_config_and_apply();
+    err = controller_mdns_start();
+    if (err != ESP_OK)
+        LOGE(TAG, "mDNS discovery initialization failed: %s", esp_err_to_name(err));
+
     sys_stats_update_actuals();
 
     // DHCP recovery/backoff state
