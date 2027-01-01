@@ -62,7 +62,19 @@ esp_err_t http_api_auto_post_handler(httpd_req_t *req);
 /** @brief HTTP GET handler for /api/fan/status. */
 esp_err_t http_api_status_get_handler(httpd_req_t *req);
 
-/** @brief CORS preflight handler for the fan API endpoints. */
+/** @brief HTTP GET handler for /api/status (system, valves, and sensors overview). */
+esp_err_t http_api_overview_get_handler(httpd_req_t *req);
+
+/** @brief HTTP GET handler for /api/valves. */
+esp_err_t http_api_valves_get_handler(httpd_req_t *req);
+
+/** @brief HTTP GET handler for /api/sensors. */
+esp_err_t http_api_sensors_get_handler(httpd_req_t *req);
+
+/** @brief HTTP GET handler for /api/locations (grouped sensors with linked valves). */
+esp_err_t http_api_locations_get_handler(httpd_req_t *req);
+
+/** @brief CORS preflight handler for the HTTP API endpoints. */
 esp_err_t http_api_options_handler(httpd_req_t *req);
 
 #endif /* HTTP_API_H */

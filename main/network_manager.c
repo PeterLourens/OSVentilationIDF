@@ -37,8 +37,8 @@ static eth_watchdog_t s_eth_wd = {0};
 static void eth_watchdog_tick(void);
 static void eth_watchdog_force_restart(const char *reason);
 
-// Task handle and stack
-EXT_RAM_BSS_ATTR static StackType_t network_manager_stack[10240]; // stack buffer
+// Task handle and stack (internal RAM: Wi-Fi config/start accesses NVS).
+static StackType_t network_manager_stack[10240]; // stack buffer
 static StaticTask_t network_manager_tcb;
 static size_t network_manager_stack_size = 10240; // 10 KiB stack for heavy network recovery work
 

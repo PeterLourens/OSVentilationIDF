@@ -13,7 +13,8 @@
 #include "task_mqtt.h"
 
 static const char *TAG = "task_mqtt";
-EXT_RAM_BSS_ATTR static StackType_t mqtt_stack[10240];
+// Keep stack in internal RAM: MQTT publishing/manifest accesses NVS.
+static StackType_t mqtt_stack[10240];
 static StaticTask_t mqtt_tcb;
 static size_t mqtt_stack_size = 10240; // 10 KiB stack for recovery/reconnect handling
 static volatile bool mqtt_stop_requested = false;

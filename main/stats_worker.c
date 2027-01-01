@@ -9,6 +9,7 @@
  * @brief Background worker for stats requests and WebSocket statistics publishing.
  */
 
+#include <esp_attr.h>
 #include "stats_worker.h"
 
 static const char *TAG = "stats_worker";
@@ -16,6 +17,8 @@ static const char *TAG = "stats_worker";
 #define STATS_WORKER_PRIO 5
 
 static QueueHandle_t stats_req_q = NULL;
+EXT_RAM_BSS_ATTR static StackType_t stats_worker_stack[STATS_WORKER_STACK];
+static StaticTask_t stats_worker_tcb;
 
 static void worker_task(void *pv)
 {
@@ -56,7 +59,10 @@ void stats_worker_init(void)
         ESP_LOGE(TAG, "Failed to create stats request queue");
         return;
     }
-    xTaskCreate(worker_task, "stats_worker", STATS_WORKER_STACK / sizeof(StackType_t), NULL, STATS_WORKER_PRIO, NULL);
+    if (xTaskCreateStatic(worker_task, "stats_worker", STATS_WORKER_STACK, NULL, STATS_WORKER_PRIO, stats_worker_stack, &stats_worker_tcb) == NULL)
+    {
+        ESP_LOGE(TAG, "Failed to create stats_worker task");
+    }
 }
 
 bool stats_worker_request(const char *cmd)

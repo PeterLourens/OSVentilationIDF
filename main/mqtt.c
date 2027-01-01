@@ -9,6 +9,7 @@
  * @brief MQTT client implementation and Home Assistant discovery publishing logic.
  */
 
+#include <esp_attr.h>
 #include "mqtt.h"
 #include "cJSON.h"
 
@@ -53,9 +54,9 @@ static int mqtt_publish_safe(const char *topic, const char *payload, int len, in
 }
 
 // Global snapshots to avoid large stack allocations
-static float s_raw_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
-static float s_avg_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
-static float s_discovery_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
+EXT_RAM_BSS_ATTR static float s_raw_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
+EXT_RAM_BSS_ATTR static float s_avg_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
+EXT_RAM_BSS_ATTR static float s_discovery_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
 
 // Protects snapshot access
 static SemaphoreHandle_t s_mqtt_snapshot_mutex = NULL;

@@ -9,6 +9,7 @@
  * @brief Syslog queueing and post-IP syslog forwarding for remote logging.
  */
 
+#include <esp_attr.h>
 #include "syslog.h"
 
 const char *TAG = "syslog";
@@ -23,6 +24,8 @@ typedef struct
 // Static state
 static QueueHandle_t s_syslog_queue = NULL;
 static SemaphoreHandle_t s_syslog_queue_mutex = NULL;
+EXT_RAM_BSS_ATTR static StackType_t syslog_worker_stack[SYSLOG_WORKER_STACK];
+static StaticTask_t syslog_worker_tcb;
 static volatile bool s_syslog_stop_requested = false;
 static volatile uint32_t s_last_queue_full_log_ms = 0;
 static volatile uint32_t s_last_no_ip_log_ms = 0;
@@ -355,14 +358,13 @@ void syslog_queue_init(void)
         return;
     }
 
-    BaseType_t r = xTaskCreate(syslog_worker_task, "syslog_worker", SYSLOG_WORKER_STACK, NULL, SYSLOG_WORKER_PRIO, &task_syslog);
+    task_syslog = xTaskCreateStatic(syslog_worker_task, "syslog_worker", SYSLOG_WORKER_STACK, NULL, SYSLOG_WORKER_PRIO, syslog_worker_stack, &syslog_worker_tcb);
 
-    if (r != pdPASS)
+    if (task_syslog == NULL)
     {
         ESP_LOGE(TAG, "syslog_queue_init: failed to create worker task");
         vQueueDelete(s_syslog_queue);
         s_syslog_queue = NULL;
-        task_syslog = NULL;
         xSemaphoreGive(s_syslog_queue_mutex);
     }
     else

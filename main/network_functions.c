@@ -9,6 +9,8 @@
  * @brief Network helper functions for IP state, interface selection, and LED status updates.
  */
 
+#include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
 #include "network_functions.h"
 
 static const char *TAG = "network_func";
@@ -402,7 +404,7 @@ static void set_led_mode(led_mode_t mode, gpio_num_t pin, TaskHandle_t *task_han
     // Stop old task
     if (*task_handle)
     {
-        vTaskDelete(*task_handle);
+        vTaskDeleteWithCaps(*task_handle);
         *task_handle = NULL;
     }
 
@@ -417,15 +419,15 @@ static void set_led_mode(led_mode_t mode, gpio_num_t pin, TaskHandle_t *task_han
         break;
 
     case LED_SLOW_BLINK:
-        xTaskCreate(led_slow_blink_task, "led_slow", 2048, (void *)pin, 1, task_handle);
+        xTaskCreateWithCaps(led_slow_blink_task, "led_slow", 2048, (void *)pin, 1, task_handle, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         break;
 
     case LED_FAST_BLINK:
-        xTaskCreate(led_fast_blink_task, "led_fast", 2048, (void *)pin, 1, task_handle);
+        xTaskCreateWithCaps(led_fast_blink_task, "led_fast", 2048, (void *)pin, 1, task_handle, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         break;
 
     case LED_DOUBLE_BLINK:
-        xTaskCreate(led_double_blink_task, "led_double", 2048, (void *)pin, 1, task_handle);
+        xTaskCreateWithCaps(led_double_blink_task, "led_double", 2048, (void *)pin, 1, task_handle, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         break;
     }
 }

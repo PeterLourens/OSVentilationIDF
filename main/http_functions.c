@@ -1811,9 +1811,9 @@ esp_err_t http_server_start(void)
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
-    config.max_uri_handlers = 50;
-    config.max_open_sockets = 16;
-    config.stack_size = 6144;
+    config.max_uri_handlers = 64;
+    config.max_open_sockets = 10;
+    config.stack_size = 6144; // Keep in internal RAM: handlers access NVS and LittleFS.
     config.task_priority = tskIDLE_PRIORITY + 20;
 
     esp_err_t err = httpd_start(&http_server, &config);
@@ -1882,6 +1882,70 @@ void register_http_handlers(httpd_handle_t server)
         .user_ctx = NULL,
     };
     httpd_register_uri_handler(server, &fan_auto_options_uri);
+
+    httpd_uri_t status_overview_uri = {
+        .uri = "/api/status",
+        .method = HTTP_GET,
+        .handler = http_api_overview_get_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &status_overview_uri);
+
+    httpd_uri_t status_overview_options_uri = {
+        .uri = "/api/status",
+        .method = HTTP_OPTIONS,
+        .handler = http_api_options_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &status_overview_options_uri);
+
+    httpd_uri_t valves_uri = {
+        .uri = "/api/valves",
+        .method = HTTP_GET,
+        .handler = http_api_valves_get_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &valves_uri);
+
+    httpd_uri_t valves_options_uri = {
+        .uri = "/api/valves",
+        .method = HTTP_OPTIONS,
+        .handler = http_api_options_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &valves_options_uri);
+
+    httpd_uri_t sensors_uri = {
+        .uri = "/api/sensors",
+        .method = HTTP_GET,
+        .handler = http_api_sensors_get_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &sensors_uri);
+
+    httpd_uri_t sensors_options_uri = {
+        .uri = "/api/sensors",
+        .method = HTTP_OPTIONS,
+        .handler = http_api_options_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &sensors_options_uri);
+
+    httpd_uri_t locations_uri = {
+        .uri = "/api/locations",
+        .method = HTTP_GET,
+        .handler = http_api_locations_get_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &locations_uri);
+
+    httpd_uri_t locations_options_uri = {
+        .uri = "/api/locations",
+        .method = HTTP_OPTIONS,
+        .handler = http_api_options_handler,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(server, &locations_options_uri);
 
     httpd_uri_t pure_min_css_uri = {
         .uri = "/pure_min.css",

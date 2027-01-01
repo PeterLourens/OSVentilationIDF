@@ -13,7 +13,8 @@
 #include "task_influxdb.h"
 
 static const char *TAG = "task_influxdb";
-EXT_RAM_BSS_ATTR static StackType_t influxdb_stack[8192]; // stack buffer
+// Keep stack in internal RAM: InfluxDB payload builder accesses NVS.
+static StackType_t influxdb_stack[8192]; // stack buffer
 static StaticTask_t influxdb_tcb;                         // TCB buffer
 static size_t influxdb_stack_size = 8192;                 // 8192 words = 32768 KB
 static volatile bool influxdb_task_stop_requested = false;

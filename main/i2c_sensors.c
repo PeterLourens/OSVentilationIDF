@@ -9,17 +9,18 @@
  * @brief I2C sensor management and multiplexer-channel handling.
  */
 
+#include <esp_attr.h>
 #include "i2c_sensors.h"
 
 static const char *TAG = "i2c_sensors";
 
 // FIFO buffer for sensor moving average calculation
 EXT_RAM_BSS_ATTR static float sensor_fifo[MAX_I2C_BUSES][CHANNELS_PER_BUS][5][MAX_FIFO_SIZE];
-static float sum[MAX_I2C_BUSES][CHANNELS_PER_BUS][5] = {0};
-static float avg[MAX_I2C_BUSES][CHANNELS_PER_BUS][5] = {0};
-static int fifoSize[MAX_I2C_BUSES][CHANNELS_PER_BUS][5] = {0};
-static int fifoHead[MAX_I2C_BUSES][CHANNELS_PER_BUS][5] = {0};
-static float last_good_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS] = {0};
+EXT_RAM_BSS_ATTR static float sum[MAX_I2C_BUSES][CHANNELS_PER_BUS][5];
+EXT_RAM_BSS_ATTR static float avg[MAX_I2C_BUSES][CHANNELS_PER_BUS][5];
+EXT_RAM_BSS_ATTR static int fifoSize[MAX_I2C_BUSES][CHANNELS_PER_BUS][5];
+EXT_RAM_BSS_ATTR static int fifoHead[MAX_I2C_BUSES][CHANNELS_PER_BUS][5];
+EXT_RAM_BSS_ATTR static float last_good_snapshot[MAX_I2C_BUSES][CHANNELS_PER_BUS][DATA_FIELDS];
 static bool last_good_valid[MAX_I2C_BUSES][CHANNELS_PER_BUS] = {0};
 static uint8_t read_failure_count[MAX_I2C_BUSES][CHANNELS_PER_BUS] = {0};
 

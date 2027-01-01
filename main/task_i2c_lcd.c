@@ -14,7 +14,8 @@
 
 static const char *TAG = "task_i2c_LCD";
 
-EXT_RAM_BSS_ATTR static StackType_t i2c_lcd_stack[5120]; // stack buffer
+// Keep stack in internal RAM: LCD valve readout accesses NVS.
+static StackType_t i2c_lcd_stack[5120]; // stack buffer
 static StaticTask_t i2c_lcd_tcb;                         // TCB buffer
 static size_t i2c_lcd_stack_size = 5120;                 // 5120 words = 20 KB
 static volatile bool i2c_lcd_stop_requested = false;

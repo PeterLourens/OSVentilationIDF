@@ -13,7 +13,8 @@
 #include "task_valvecontrol.h"
 
 static const char *TAG = "task_valvectrl";
-EXT_RAM_BSS_ATTR static StackType_t valvectrl_stack[4096]; // stack buffer
+// Keep stack in internal RAM: control_valves accesses NVS.
+static StackType_t valvectrl_stack[4096]; // stack buffer
 static StaticTask_t valvectrl_tcb;                         // TCB buffer
 static size_t valvectrl_stack_size = 4096;                 // 4096 words = 16 KB
 

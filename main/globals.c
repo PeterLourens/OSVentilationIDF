@@ -12,6 +12,7 @@
  * configuration instances consumed by the firmware.
  */
 
+#include <esp_attr.h>
 #include "globals.h"
 
 const char *STATE_ERROR = "error";                // state_nr = 0
@@ -93,8 +94,8 @@ SemaphoreHandle_t i2c_bus_mutex = NULL;
 EventGroupHandle_t s_wifi_event_group = NULL;
 
 // Sensor configuration structure
-bus_sensor_t bus0_sensor_settings[CHANNELS_PER_BUS] = {0};
-bus_sensor_t bus1_sensor_settings[CHANNELS_PER_BUS] = {0};
+EXT_RAM_BSS_ATTR bus_sensor_t bus0_sensor_settings[CHANNELS_PER_BUS];
+EXT_RAM_BSS_ATTR bus_sensor_t bus1_sensor_settings[CHANNELS_PER_BUS];
 
 // HTTP server handle
 httpd_handle_t http_server = NULL;
@@ -103,23 +104,23 @@ httpd_handle_t http_server = NULL;
 struct tm timeinfo = {0};
 
 // Structs for settings
-Wifi_config_t wifi_config = {0};
-Ethernet_config_t ethernet_config = {0};
-Time_config_t time_config = {0};
-MQTT_config_t mqtt_config = {0};
-Influxdb_config_t influxdb_config = {0};
-Fan_config_t fan_config = {0};
-I2C_config_t i2c_config = {0};
-Syslog_config_t syslog_config = {0};
+EXT_RAM_BSS_ATTR Wifi_config_t wifi_config;
+EXT_RAM_BSS_ATTR Ethernet_config_t ethernet_config;
+EXT_RAM_BSS_ATTR Time_config_t time_config;
+EXT_RAM_BSS_ATTR MQTT_config_t mqtt_config;
+EXT_RAM_BSS_ATTR Influxdb_config_t influxdb_config;
+EXT_RAM_BSS_ATTR Fan_config_t fan_config;
+EXT_RAM_BSS_ATTR I2C_config_t i2c_config;
+EXT_RAM_BSS_ATTR Syslog_config_t syslog_config;
 ping_summary_t g_ping_summary = {0};
 
 // Statemachine struct
-Statemachine_gen_config_t statemachine_gen_config = {0};
-Statemachine_config_t statemachine_config[MAX_NR_STATES] = {0};
-Statemachine_actuals_t sm_actuals = {0};
+EXT_RAM_BSS_ATTR Statemachine_gen_config_t statemachine_gen_config;
+EXT_RAM_BSS_ATTR Statemachine_config_t statemachine_config[MAX_NR_STATES];
+EXT_RAM_BSS_ATTR Statemachine_actuals_t sm_actuals;
 
 // Valve control structs
-Valve_control_data valvecontroldata = {0};
+EXT_RAM_BSS_ATTR Valve_control_data valvecontroldata;
 
 // Valvecontrol variables
 int lock_valve_move = 0;

@@ -16,6 +16,8 @@ static const char *TAG = "uart_sender";
 
 EXT_RAM_BSS_ATTR static StackType_t uart_sender_stack[UART_SENDER_STACK_WORDS];
 static StaticTask_t uart_sender_tcb;
+EXT_RAM_BSS_ATTR static StackType_t uart_tx_stack[6144];
+static StaticTask_t uart_tx_tcb;
 
 static QueueHandle_t uart_tx_queue = NULL;
 
@@ -484,14 +486,13 @@ void start_task_uart_sender(void)
         }
     }
 
-    // Create TX worker task (pinned to core 0, low priority)
+    // Create TX worker task (pinned to core 1, low priority)
     if (task_uart_tx_sender == NULL)
     {
-        BaseType_t r = xTaskCreatePinnedToCore(uart_tx_task, "uart_tx_task", 6144, NULL, tskIDLE_PRIORITY + 1, &task_uart_tx_sender, 1);
-        if (r != pdPASS)
+        task_uart_tx_sender = xTaskCreateStaticPinnedToCore(uart_tx_task, "uart_tx_task", 6144, NULL, tskIDLE_PRIORITY + 1, uart_tx_stack, &uart_tx_tcb, 1);
+        if (task_uart_tx_sender == NULL)
         {
             ESP_LOGE(TAG, "Failed to create uart_tx_task");
-            task_uart_tx_sender = NULL;
             if (uart_tx_queue)
             {
                 vQueueDelete(uart_tx_queue);

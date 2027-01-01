@@ -13,7 +13,8 @@
 #include "task_i2c_ds3231.h"
 
 static const char *TAG = "task_DS3231_sync";
-EXT_RAM_BSS_ATTR static StackType_t i2c_ds3231_stack[5120]; // stack buffer
+// Keep stack in internal RAM: task accesses NVS.
+static StackType_t i2c_ds3231_stack[5120]; // stack buffer
 static StaticTask_t i2c_ds3231_tcb;                         // TCB buffer
 static size_t i2c_ds3231_stack_size = 5120;                 // 5120 words = 20 KB
 

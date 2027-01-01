@@ -24,7 +24,8 @@
 
 static const char *TAG = "task_cc1101";
 static StaticTask_t cc1101_tcb;
-EXT_RAM_BSS_ATTR static StackType_t cc1101_stack[6144];
+// Keep stack in internal RAM: task calls NVS (load_protocol), which disables PSRAM cache.
+static StackType_t cc1101_stack[6144];
 static const size_t cc1101_stack_size = 6144;
 static QueueHandle_t s_request_queue;
 

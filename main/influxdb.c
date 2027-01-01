@@ -9,6 +9,7 @@
  * @brief InfluxDB payload building and send-task implementation.
  */
 
+#include <esp_attr.h>
 #include "influxdb.h"
 #include "statemachine_states.h"
 #include "general.h"
@@ -26,6 +27,9 @@ static volatile bool influx_sender_stop_requested = false;
 #define INFLUX_SENSORS_CHUNK 2048
 #define INFLUX_SENDER_STACK 8192
 #define INFLUX_SENDER_PRIO 5
+
+EXT_RAM_BSS_ATTR static StackType_t influx_sender_stack[INFLUX_SENDER_STACK];
+static StaticTask_t influx_sender_tcb;
 
 // --- DMA monitor configuration (influxdb.c) ---
 uint32_t g_influx_task_interval_ms = 20000;   // keep default 20s (matches existing vTaskDelay)
@@ -938,8 +942,8 @@ bool influxdb_start_sender(void)
 
     if (influx_sender_task_handle == NULL)
     {
-        BaseType_t r = xTaskCreate(influx_sender_task, "influx_sender", INFLUX_SENDER_STACK, NULL, INFLUX_SENDER_PRIO, &influx_sender_task_handle);
-        if (r != pdTRUE)
+        influx_sender_task_handle = xTaskCreateStatic(influx_sender_task, "influx_sender", INFLUX_SENDER_STACK, NULL, INFLUX_SENDER_PRIO, influx_sender_stack, &influx_sender_tcb);
+        if (influx_sender_task_handle == NULL)
         {
             LOGE(TAG, "influxdb_start_sender: failed to create sender task");
             vQueueDelete(influx_queue);
