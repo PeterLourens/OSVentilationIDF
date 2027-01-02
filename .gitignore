@@ -4,4 +4,6 @@
 build
 managed_components
 eim_config.toml
+data/json/*.json
+
 
