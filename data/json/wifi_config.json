@@ -1,7 +1,7 @@
 {
     "enable_wifi": "Off",
     "enable_dhcp": "On",
-    "hostname": "osventilation-cc1101",
+    "hostname": "OSVentilation",
     "ssid": "",
     "wifi_password": "",
     "ip_address": "",
